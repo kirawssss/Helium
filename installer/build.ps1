@@ -7,6 +7,10 @@ Get-ChildItem $app -File | Remove-Item
 # Les bibliotheques natives restent a cote de l'exe : extraites dans %TEMP%, elles pourraient etre remplacees avant un lancement administrateur.
 dotnet publish "$root\Helium.csproj" -c Release -o $app --self-contained true -p:IncludeNativeLibrariesForSelfExtract=false -p:EnableCompressionInSingleFile=true -p:DebugType=none -v q -nologo
 if ($LASTEXITCODE) { throw 'publication echouee' }
+# aucun chemin de ce PC ne doit partir dans une version publique
+$dll = Get-Item "$root\obj\Release\net8.0-windows10.0.19041.0\win-x64\Helium.dll"
+$octets = [IO.File]::ReadAllBytes($dll.FullName)
+foreach ($e in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) { if ($e.GetString($octets).IndexOf("\$env:USERNAME\", [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'un chemin personnel est reste dans Helium.dll' } }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $infos = Join-Path $root 'obj\setup\Version.cs'
 Set-Content $infos "[assembly: System.Reflection.AssemblyVersion(`"$version.0`")][assembly: System.Reflection.AssemblyFileVersion(`"$version.0`")]" -Encoding utf8
