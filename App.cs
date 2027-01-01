@@ -25,6 +25,9 @@ public sealed class App : Application
 
         if (a.Length > 0 && a[0] == "--uninstall") return Undo.Uninstall(a.Contains("undo"));
 
+        if (Environment.GetEnvironmentVariable("HELIUM_ESSAI") is { Length: > 0 } essai && essai.All(c => char.IsLetterOrDigit(c) || c == '-'))
+            Settings.TestDir = Path.Combine(Path.GetTempPath(), "helium-essai" + essai); // tests never read or write the person's own settings
+
         using var one = new Mutex(true, Obj("Running"), out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, Obj("Show"));
         using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Obj("Quit")); // set by the installer

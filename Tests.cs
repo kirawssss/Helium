@@ -99,6 +99,22 @@ internal static class Tests
             b0 = Dump(); Cursors.Apply("x", Cursors.Match(cd)); Is(Cursors.Current == "x", "curseurs appliqués"); Cursors.Restore(); Is(Dump() == b0, "curseurs rendus");
             Reg.Set(Scope.User, @"AppEvents\Schemes\Apps\.Default\Ding\.Current", "", "a.wav", RegistryValueKind.ExpandString); b0 = Dump(); Sounds.Apply(".None"); Is(Reg.Get(Scope.User, @"AppEvents\Schemes\Apps\.Default\Ding\.Current", "") as string == "", "sons coupés"); Sounds.Restore(); Is(Dump() == b0, "sons rendus");
 
+            // one click: administrator work first, a refusal changes nothing, a failure does not stop the rest, and all of it comes back
+            var rec = Catalog.All.Where(t => t is { World: World.Optimize, Recommended: true }).ToList();
+            Is(rec.Count > 0 && rec.All(t => !t.Expert && t.Warning == null && !t.IsChoice), "tout optimiser : seulement des réglages sans risque");
+            Is(Cleaner.Items.Where(i => i.Default).All(i => i.Id is "temp" or "wtemp" or "wupdate" or "dumps"), "tout optimiser : ni corbeille, ni navigateurs, ni shaders");
+            b0 = Dump(); var order = new List<bool>(); var steps = new List<int>();
+            var plan = new AllIn.Plan(rec, Cleaner.Items.Where(i => i.Default).ToList(), 1);
+            System.Threading.Tasks.Task Put(Tweak t) { order.Add(t.Admin); if (t.Id == "priv.adid") throw new InvalidOperationException("raté"); Engine.Apply(t); return System.Threading.Tasks.Task.CompletedTask; }
+            var res = AllIn.Run(plan, Put, c => { order.Add(c.Admin); return System.Threading.Tasks.Task.FromResult(10L); }, (a, _, _) => steps.Add(a)).GetAwaiter().GetResult();
+            Is(order.SequenceEqual(order.OrderByDescending(x => x)) && order[0], "tout optimiser : administrateur d'abord");
+            Is(res.Done.Count == rec.Count - 1 && res.Errors.Count == 1 && res.Freed == 10 * plan.Clean.Count && rec.All(t => t.IsOn == (t.Id != "priv.adid")), "tout optimiser : un échec n'arrête pas le reste");
+            Is(steps.SequenceEqual(Enumerable.Range(0, rec.Count + plan.Clean.Count + 1)), "tout optimiser : avancement complet");
+            foreach (var t in res.Done) Engine.Revert(t);
+            Is(Dump() == b0, "tout optimiser : tout s'annule");
+            bool refused = false; try { AllIn.Run(plan, _ => throw new OperationCanceledException(), _ => throw new Exception("nettoyage malgré le refus"), (_, _, _) => { }).GetAwaiter().GetResult(); } catch (OperationCanceledException) { refused = true; }
+            Is(refused && Dump() == b0, "tout optimiser : refus sans aucun changement");
+
             // leaving: everything comes back in one go, and only Helium's own keys disappear
             b0 = Dump();
             foreach (var t in Catalog.All) Engine.Apply(t, 0);

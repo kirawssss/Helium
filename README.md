@@ -17,8 +17,11 @@ Pour désinstaller, passe par les Paramètres de Windows. Une case remet les ré
 
 ## Optimiser
 
+![Tout optimiser](docs/tout-optimiser.png)
+
 ![Réglages](docs/reglages.png)
 
+- **Tout optimiser** : un seul bouton pour les réglages conseillés et le nettoyage sans risque, avec une seule autorisation. Les réglages s'annulent ensuite d'un clic.
 - **Réglages** : confidentialité, réactivité, jeux, services et alimentation. Ceux qui conviennent à presque tout le monde sont marqués « Conseillé ».
 - **Démarrage** : coupe les applications qui se lancent avec Windows.
 - **Nettoyage** : fichiers temporaires, rapports d'erreur, caches. Tu vois la taille avant de supprimer.

@@ -27,6 +27,7 @@ internal sealed class Shell : Window
     public static readonly PageDef[] OptPages =
     [
         new("vue", "Vue d'ensemble", "\uE9D9", () => new OverviewPage()),
+        new("clic", "Tout optimiser", "\uE945", AllInPage.Open),
         new("reglages", "Réglages", "\uE9E9", () => new TweaksPage(World.Optimize, false)),
         new("demarrage", "Démarrage", "\uE7E8", () => new StartupPage()),
         new("nettoyage", "Nettoyage", "\uE74D", () => new CleanPage()),
@@ -177,6 +178,7 @@ internal sealed class Shell : Window
         Show(pages.First(p => p.Id == page).Make());
     }
 
+    internal object Page => _scroll.Content;
     public void ShowAppPage() { _nav.Children.Clear(); Show(new AppPage()); }
     private void Detach() { _scroll.Content = null; }
     private void Show(UIElement page)
@@ -251,6 +253,9 @@ internal sealed class HomePage : Grid
         Margin = new Thickness(18, 4, 18, 18);
         var o = Catalog.All.Where(t => t.World == World.Optimize && t.Recommended && t.Available).ToList();
         Children.Add(Half(sh, World.Optimize, 0, "Optimiser", "Vitesse, jeux, vie privée, nettoyage.", $"{o.Count(t => t.IsOn)} réglages conseillés actifs sur {o.Count}", Color.FromRgb(0xFF, 0x7D, 0x58), Color.FromRgb(0xFF, 0xB8, 0x92)));
+        var all = Ui.Btn("Tout optimiser", () => sh.Go(World.Optimize, "clic"), "Primary");
+        all.FontSize = 15.5; all.Padding = new Thickness(22, 11, 22, 12); all.HorizontalAlignment = HorizontalAlignment.Right; all.VerticalAlignment = VerticalAlignment.Bottom; all.Margin = new Thickness(0, 0, 38, 36);
+        Children.Add(all);
         Children.Add(Half(sh, World.Customize, 1, "Personnaliser", "Thèmes, barre des tâches, fenêtres, overlay.", Custom.Themes.HasOrigin ? "Un thème Helium est en place" : "Windows a son apparence d'origine", Color.FromRgb(0xB4, 0x86, 0xF0), Color.FromRgb(0xF7, 0xA9, 0xD3)));
     }
     private static Button Half(Shell sh, World w, int col, string title, string text, string state, Color c1, Color c2)

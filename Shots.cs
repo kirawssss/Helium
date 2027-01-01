@@ -41,11 +41,19 @@ internal static class Shots
         void Shot(string n, int ms) { Wait(ms); Save((FrameworkElement)s.Content, 1, Path.Combine(dir, n + ".png")); }
         if (only.Length == 0 || only.Contains("accueil")) Shot("accueil", 400);
         foreach (var (w, pages) in new[] { (World.Optimize, Shell.OptPages), (World.Customize, Shell.CusPages) })
-            foreach (var p in pages.Where(p => only.Length == 0 || only.Contains(p.Id))) { s.Go(w, p.Id); Shot(p.Id, p.Id switch { "vue" => 4500, "demarrage" or "nettoyage" or "applis" or "reseau" => 5000, _ => 900 }); }
+            foreach (var p in pages.Where(p => only.Length == 0 || only.Contains(p.Id))) { s.Go(w, p.Id); Shot(p.Id, p.Id switch { "vue" => 4500, "clic" or "demarrage" or "nettoyage" or "applis" or "reseau" => 5000, _ => 900 }); }
         if (only.Contains("maj"))
         {
             s.ShowUpdate(new Update(new(9, 9, 0), "", "", 1, ""), -1); s.Go(World.Optimize, "vue"); Shot("maj", 300);
             s.ShowAppPage(); Shot("maj-page", 500);
+        }
+        if (only.Contains("clic"))
+        {
+            // the three states with made-up work: nothing is applied or deleted
+            var plan = new AllIn.Plan(Catalog.All.Where(t => t is { World: World.Optimize, Recommended: true }).ToList(), Cleaner.Items.Where(i => i.Default).ToList(), 7_600_000_000);
+            s.Go(World.Optimize, "clic"); var pg = (Pages.AllInPage)s.Page; Wait(4000); pg.Offer(plan); Shot("clic-1", 300);
+            s.Dispatcher.InvokeAsync(() => pg.Start(plan, t => System.Threading.Tasks.Task.Delay(60), async c => { await System.Threading.Tasks.Task.Delay(60); return c.Id == "temp" ? 4_100_000_000 : 0; }));
+            Shot("clic-2", 700); Shot("clic-3", 4500);
         }
         s.Close();
         return 0;

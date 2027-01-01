@@ -12,7 +12,7 @@
     <RootNamespace>Helium</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('res\helium.ico')">res\helium.ico</ApplicationIcon>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>Helium</Product>
     <Description>Helium</Description>
     <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
