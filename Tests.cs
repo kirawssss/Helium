@@ -1,0 +1,178 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Helium.Core;
+using Helium.Custom;
+using Microsoft.Win32;
+
+namespace Helium;
+
+/// <summary>Self-test. Registry work is redirected to a throwaway key and files to the given folder.</summary>
+internal static class Tests
+{
+    public static int Run(string dir)
+    {
+        var log = new StringBuilder(); int bad = 0, n = 0;
+        void Is(bool ok, string what) { n++; if (!ok) { bad++; log.AppendLine("ECHEC  " + what); } }
+        void Throws(Action a, string what) { try { a(); Is(false, what); } catch (Exception e) when (e is InvalidDataException or ArgumentException or FormatException) { Is(true, what); } }
+        Directory.CreateDirectory(dir);
+        Settings.TestDir = Path.Combine(dir, "donnees");
+        Reg.TestRoot = @"Software\HeliumTest-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Is(Catalog.All.Select(t => t.Id).Distinct().Count() == Catalog.All.Count, "identifiants uniques");
+            foreach (var s in new[] { "DiagTrack", "MapsBroker", "RetailDemo", "Spooler", "WSearch" }) Reg.Set(Scope.Machine, @"SYSTEM\CurrentControlSet\Services\" + s, "Start", 2, RegistryValueKind.DWord);
+            Reg.Set(Scope.Machine, @"SYSTEM\CurrentControlSet\Services\WSearch", "DelayedAutostart", 1, RegistryValueKind.DWord);
+            Reg.Set(Scope.Machine, @"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 1, RegistryValueKind.DWord);
+            const string gpu = @"SYSTEM\CurrentControlSet\Enum\PCI\VEN_10DE\1";
+            Reg.Set(Scope.Machine, gpu, "ClassGUID", "{4d36e968-e325-11ce-bfc1-08002be10318}", RegistryValueKind.String);
+            Reg.Create(Scope.Machine, gpu + @"\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties").Dispose();
+
+            // every tweak, every variant: applied, seen as applied, undone to exactly the state before
+            foreach (var t in Catalog.All)
+                for (int v = 0; v < t.Variants.Length; v++)
+                {
+                    var before = Dump();
+                    Engine.Apply(t, v);
+                    Is(t.Current == v, $"{t.Id}[{v}] appliqué");
+                    Is(Engine.HasBackup(t) && Engine.History(t.World).Any(h => h.Tweak == t) && Engine.History(t.World == World.Optimize ? World.Customize : World.Optimize).All(h => h.Tweak != t), $"{t.Id}[{v}] historique du bon côté");
+                    Engine.Apply(t, v); // twice: the backup must still be the original
+                    Engine.Revert(t);
+                    Is(Dump() == before, $"{t.Id}[{v}] retour exact");
+                }
+
+            // values chosen by the person come back, not Windows' defaults
+            var delay = Catalog.Find("perf.menudelay")!;
+            Reg.Set(Scope.User, @"Control Panel\Desktop", "MenuShowDelay", "250", RegistryValueKind.String);
+            Engine.Apply(delay); Engine.Revert(delay);
+            Is(Reg.Get(Scope.User, @"Control Panel\Desktop", "MenuShowDelay") as string == "250", "valeur personnelle rendue");
+            const string dx = @"Software\Microsoft\DirectX\UserGpuPreferences";
+            Reg.Set(Scope.User, dx, "DirectXUserGlobalSettings", "VRROptimizeEnable=1;SwapEffectUpgradeEnable=0;", RegistryValueKind.String);
+            var win = Catalog.Find("game.windowed")!; Engine.Apply(win);
+            Is(((string)Reg.Get(Scope.User, dx, "DirectXUserGlobalSettings")!).Contains("VRROptimizeEnable=1;"), "les autres réglages DirectX restent");
+            Engine.Revert(win); Is(!win.IsOn, "SwapEffect rendu");
+            var align = Catalog.Find("bar.align")!; Engine.Apply(align, 0); Engine.Apply(align, 1); Engine.Revert(align); Is(Reg.Get(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarAl") == null, "deux choix puis retour à l'origine");
+
+            // kinds survive a snapshot
+            foreach (var (val, kind) in new (object, RegistryValueKind)[] { (-5, RegistryValueKind.DWord), (1L << 40, RegistryValueKind.QWord), (new byte[] { 0, 255, 3 }, RegistryValueKind.Binary), (new[] { "a", "b" }, RegistryValueKind.MultiString), ("%SystemRoot%\\x:y", RegistryValueKind.ExpandString) })
+            {
+                Reg.Set(Scope.User, "T", "v", val, kind); var s = Reg.Snapshot(Scope.User, "T", "v"); Reg.Delete(Scope.User, "T", "v"); Reg.Restore(Scope.User, "T", "v", s);
+                Is(Reg.Snapshot(Scope.User, "T", "v") == s, "instantané " + kind);
+            }
+
+            // cleaning: young files, links and folders outside stay
+            var c = Path.Combine(dir, "clean"); if (Directory.Exists(c)) { Sys.Run("cmd.exe", $"/c rmdir \"{Path.Combine(c, "t", "lien")}\"", false); Directory.Delete(c, true); }
+            Directory.CreateDirectory(Path.Combine(c, "t", "sub")); Directory.CreateDirectory(Path.Combine(c, "precieux"));
+            string old = Path.Combine(c, "t", "sub", "old.tmp"), young = Path.Combine(c, "t", "new.tmp"), keep = Path.Combine(c, "precieux", "doc.txt"), held = Path.Combine(c, "t", "held.tmp");
+            foreach (var f in new[] { old, young, keep, held }) File.WriteAllText(f, "12345");
+            foreach (var f in new[] { old, keep, held }) { File.SetCreationTimeUtc(f, DateTime.UtcNow.AddDays(-9)); File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddDays(-9)); }
+            Sys.Run("cmd.exe", $"/c mklink /J \"{Path.Combine(c, "t", "lien")}\" \"{Path.Combine(c, "precieux")}\"", true);
+            using (File.Open(held, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Is(Cleaner.Folder(Path.Combine(c, "t"), TimeSpan.FromDays(2), "*", false) == 10, "mesure");
+                Is(Cleaner.Folder(Path.Combine(c, "t"), TimeSpan.FromDays(2), "*", true) == 5, "compte seulement ce qui est supprimé");
+            }
+            Is(!File.Exists(old) && File.Exists(young) && File.Exists(keep) && File.Exists(held), "nettoyage prudent");
+            Throws(() => Cleaner.CleanMachine("temp"), "l'assistant refuse un dossier utilisateur");
+            Throws(() => StartupApps.SetMachine(@"run\..\x", "a", true), "l'assistant refuse un type inconnu");
+
+            Is(StartupApps.ExeOf("\"C:\\A B\\x.exe\" --min") == "C:\\A B\\x.exe" && StartupApps.ExeOf("C:\\A B\\x.exe /s") == "C:\\A B\\x.exe", "chemin des commandes de démarrage");
+            Is(GameWatcher.LooksLikeGame(@"D:\SteamLibrary\steamapps\common\Jeu\jeu.exe", false) && !GameWatcher.LooksLikeGame(@"C:\x\chrome.exe", true) && GameWatcher.LooksLikeGame(@"C:\x\inconnu.exe", true) && !GameWatcher.LooksLikeGame(@"C:\x\bloc.exe", false), "détection de jeu");
+
+            // frames: steady 100 fps with one 50 ms hitch
+            var t0 = DateTime.UtcNow.ToFileTimeUtc() - 20_000_000; var frames = Enumerable.Range(0, 300).Select(i => t0 - 30_000_000 + i * 100_000L + (i > 150 ? 400_000 : 0)).ToList();
+            Is(FpsTrace.Compute(frames) is var r && r.StartsWith("100|") && int.Parse(r[4..]) < 60, "calcul des FPS : " + r);
+            Is(FpsTrace.Compute([1]) == "", "FPS sans image");
+
+            // themes
+            Is(Themes.Builtin.All(t => Hue.TryParse(t.Accent, out _) && t.Glow.Length == 3), "thèmes fournis valides");
+            var tf = Path.Combine(dir, "t.helium"); Themes.Export(Themes.Builtin[2], tf); Is(Themes.Import(tf).Accent == Themes.Builtin[2].Accent, "export puis import");
+            foreach (var junk in new[] { "{}x", "{\"Accent\":\"zzz\"}", "null", "{\"Glow\":[\"#000000\"]}", "{\"Glow\":null}" }) { File.WriteAllText(tf, junk); Throws(() => Themes.Import(tf), "thème refusé : " + junk); }
+            var b0 = Dump(); Themes.Apply(Themes.Builtin[6], false); Is(Themes.Capture("x") is { Accent: "#B0543A", DarkApps: false }, "thème appliqué"); Themes.Apply(Themes.Builtin[0], false); Themes.RestoreOrigin(); Is(Dump() == b0, "apparence d'origine rendue");
+            Is(Background.IsDark(new(23, 0), new(8, 0), new(19, 0)) && !Background.IsDark(new(12, 0), new(8, 0), new(19, 0)) && Background.IsDark(new(3, 0), new(8, 0), new(1, 0)) && !Background.IsDark(new(9, 0), new(8, 0), new(1, 0)), "horaires du mode sombre");
+
+            // cursors and sounds
+            var cd = Path.Combine(dir, "cur"); Directory.CreateDirectory(cd); foreach (var f in new[] { "Normal.cur", "UpArrow.cur", "Link.ani", "Text.cur", "Busy.ani" }) File.WriteAllText(Path.Combine(cd, f), "");
+            var m = Cursors.Match(cd).Select(Path.GetFileName).ToArray(); Is(m[0] == "Normal.cur" && m[13] == "UpArrow.cur" && m[14] == "Link.ani" && m[5] == "Text.cur" && m[3] == "Busy.ani", "rôles des curseurs : " + string.Join(",", m));
+            b0 = Dump(); Cursors.Apply("x", Cursors.Match(cd)); Is(Cursors.Current == "x", "curseurs appliqués"); Cursors.Restore(); Is(Dump() == b0, "curseurs rendus");
+            Reg.Set(Scope.User, @"AppEvents\Schemes\Apps\.Default\Ding\.Current", "", "a.wav", RegistryValueKind.ExpandString); b0 = Dump(); Sounds.Apply(".None"); Is(Reg.Get(Scope.User, @"AppEvents\Schemes\Apps\.Default\Ding\.Current", "") as string == "", "sons coupés"); Sounds.Restore(); Is(Dump() == b0, "sons rendus");
+
+            // leaving: everything comes back in one go, and only Helium's own keys disappear
+            b0 = Dump();
+            foreach (var t in Catalog.All) Engine.Apply(t, 0);
+            Themes.Apply(Themes.Builtin[1], false); Cursors.Apply("x", Cursors.Match(cd)); Sounds.Apply(".None");
+            Is(Undo.All().Count == 0 && Dump() == b0, "tout annuler avant de désinstaller");
+
+            // zones: equal gaps, inside the screen
+            var work = new Native.RECT { Left = -1080, Top = 0, Right = 0, Bottom = 1872 };
+            foreach (var l in Zones.Layouts)
+            {
+                Is(Math.Abs(l.Areas.Sum(a => a.Width * a.Height) - 1) < 1e-6, "zone pleine : " + l.Id);
+                foreach (var a in l.Areas) { var p = Zones.Pixels(work, a, 10); Is(p.Left >= work.Left + 10 && p.Right <= work.Right - 10 && p.Top >= 10 && p.Bottom <= work.Bottom - 10 && p.Width > 0, "zone dans l'écran : " + l.Id); }
+            }
+            var h1 = Zones.Pixels(work, Zones.Layouts[0].Areas[0], 10); var h2 = Zones.Pixels(work, Zones.Layouts[0].Areas[1], 10); Is(h2.Left - h1.Right == 10, "écart entre zones");
+
+            Updates(Is);
+
+            Settings.Current.ZoneGap = 22; Settings.Save(); Settings.Load(); Is(Settings.Current.ZoneGap == 22, "réglages relus");
+            File.WriteAllText(Path.Combine(Settings.Dir, "settings.json"), "{cassé"); Settings.Load(); Is(Settings.Current.ZoneGap == 8 && File.Exists(Path.Combine(Settings.Dir, "settings.json.illisible")), "réglages illisibles conservés");
+        }
+        catch (Exception e) { bad++; log.AppendLine("ERREUR " + e); }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(Reg.TestRoot, false); Reg.TestRoot = null; }
+
+        // read-only look at the real machine
+        foreach (var t in Catalog.All) try { log.AppendLine($"{t.Id,-20} dispo={t.Available,-5} etat={t.Current}"); } catch (Exception e) { bad++; log.AppendLine($"ERREUR lecture {t.Id} {e.Message}"); }
+        Monitor.Read(); System.Threading.Thread.Sleep(1200); log.AppendLine(Monitor.Read().ToString());
+        log.AppendLine("alim: " + PowerPlans.Active() + " / " + string.Join(", ", PowerPlans.List().Select(p => p.name)));
+        log.AppendLine($"{n} vérifications, {bad} échec(s)");
+        File.WriteAllText(Path.Combine(dir, "resultat.txt"), log.ToString());
+        return bad == 0 ? 0 : 1;
+    }
+
+    /// <summary>Plays GitHub on this PC: every answer the real one could give, good or bad.</summary>
+    private static void Updates(Action<bool, string> Is)
+    {
+        var port = 0; System.Net.HttpListener web = null!;
+        for (int i = 0; i < 20; i++) { port = Random.Shared.Next(20000, 60000); web = new(); web.Prefixes.Add($"http://localhost:{port}/"); try { web.Start(); break; } catch (System.Net.HttpListenerException) { } }
+        var file = new byte[300_000]; new Random(1).NextBytes(file); var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant();
+        string root = $"http://localhost:{port}/", json = ""; int code = 200; var sent = file;
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            while (web.IsListening)
+                try
+                {
+                    var c = await web.GetContextAsync(); var body = c.Request.Url!.AbsolutePath == "/api" ? Encoding.UTF8.GetBytes(json) : sent;
+                    c.Response.StatusCode = c.Request.Url.AbsolutePath == "/api" ? code : 200; await c.Response.OutputStream.WriteAsync(body); c.Response.Close();
+                }
+                catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException) { }
+        });
+        string Rel(string tag, string url, string digest, string name = Updater.Asset) => $"{{\"tag_name\":\"{tag}\",\"body\":\"notes\",\"assets\":[{{\"name\":\"{name}\",\"size\":{file.Length},\"browser_download_url\":\"{url}\",\"digest\":{digest}}}]}}";
+        Update? Ask(string j, int c = 200) { json = j; code = c; return System.Threading.Tasks.Task.Run(() => Updater.Latest(root + "api", root + "files/", default)).GetAwaiter().GetResult(); }
+        string good = root + "files/v99.1.0/x.exe", sum = $"\"sha256:{hash}\""; var cur = Updater.Current;
+        var u = Ask(Rel("v99.1.0", good, sum)); Is(u is { Notes: "notes" } && u.Version == new Version(99, 1, 0), "nouvelle version vue");
+        Is(Ask(Rel("v" + cur, good, sum)) == null && Ask(Rel("v0.0.1", good, sum)) == null, "version égale ou plus ancienne ignorée");
+        Is(Ask("{}", 404) == null, "aucune version publiée");
+        Is(Ask(Rel("v99.1.0", good, "null")) == null, "sans empreinte : ignorée");
+        Is(Ask(Rel("v99.1.0", "https://ailleurs.example/x.exe", sum)) == null, "adresse étrangère : ignorée");
+        Is(Ask(Rel("v99.1.0", good, sum, "autre.exe")) == null, "sans installeur : ignorée");
+        foreach (var j in new[] { "<html>", "[]", "{\"tag_name\":5}" }) { bool ok = false; try { Ask(j); } catch (InvalidDataException) { ok = true; } Is(ok, "réponse illisible : " + j); }
+        string? Get(byte[] data) { sent = data; try { using var f = System.Threading.Tasks.Task.Run(() => Updater.Download(u!, _ => { })).GetAwaiter().GetResult(); bool locked = false; try { File.WriteAllText(f.Name, "x"); } catch (IOException) { locked = true; } return locked ? f.Name : "modifiable"; } catch (InvalidDataException) { return null; } }
+        var maj = Path.Combine(Settings.Dir, "maj"); int had = Directory.Exists(maj) ? Directory.GetFiles(maj).Length : 0; // the folder may come from an earlier run
+        Is(Get(file) is { } p && File.Exists(p) && File.ReadAllBytes(p).AsSpan().SequenceEqual(file), "téléchargement vérifié et verrouillé");
+        var bad = (byte[])file.Clone(); bad[1234] ^= 1;
+        Is(Get(bad) == null && Get(file[..1000]) == null && Get([.. file, 1]) == null, "fichier modifié, tronqué ou trop long refusé");
+        Is(Directory.GetFiles(maj).Length == had + 1, "aucun fichier refusé ne traîne");
+        web.Close();
+    }
+
+    /// <summary>All values under the test key. Keys left empty do not count: Windows treats them as absent.</summary>
+    private static string Dump()
+    {
+        var l = new List<string>();
+        void Walk(RegistryKey k, string p) { foreach (var v in k.GetValueNames()) l.Add($"{p}|{v}|{k.GetValueKind(v)}|{(k.GetValue(v, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is byte[] b ? Convert.ToHexString(b) : k.GetValue(v, null, RegistryValueOptions.DoNotExpandEnvironmentNames))}"); foreach (var s in k.GetSubKeyNames()) { using var c = k.OpenSubKey(s)!; Walk(c, p + "\\" + s); } }
+        using var r = Registry.CurrentUser.OpenSubKey(Reg.TestRoot!); if (r != null) Walk(r, "");
+        l.Sort(StringComparer.Ordinal); return string.Join('\n', l);
+    }
+}

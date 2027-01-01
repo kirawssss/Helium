@@ -1,0 +1,53 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Helium.Core;
+
+namespace Helium;
+
+/// <summary>Development helpers: draws the icon, and every page off screen.</summary>
+internal static class Shots
+{
+    private static void Save(FrameworkElement e, double scale, string file)
+    {
+        var b = new RenderTargetBitmap((int)Math.Round(e.ActualWidth * scale), (int)Math.Round(e.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        b.Render(e); var p = new PngBitmapEncoder(); p.Frames.Add(BitmapFrame.Create(b)); using var f = File.Create(file); p.Save(f);
+    }
+    public static int Icon(string dir)
+    {
+        int[] sizes = [16, 20, 24, 32, 48, 64, 256];
+        var png = sizes.Select(s =>
+        {
+            var e = Shell.Element(s); e.Measure(new Size(s, s)); e.Arrange(new Rect(0, 0, s, s)); e.UpdateLayout();
+            var f = Path.Combine(dir, s + ".png"); Save(e, 1, f); var d = File.ReadAllBytes(f); File.Delete(f); return d;
+        }).ToArray();
+        using var w = new BinaryWriter(File.Create(Path.Combine(dir, "helium.ico")));
+        w.Write((short)0); w.Write((short)1); w.Write((short)sizes.Length);
+        int at = 6 + 16 * sizes.Length;
+        for (int i = 0; i < sizes.Length; i++) { w.Write((byte)sizes[i]); w.Write((byte)sizes[i]); w.Write((short)0); w.Write((short)1); w.Write((short)32); w.Write(png[i].Length); w.Write(at); at += png[i].Length; }
+        foreach (var p in png) w.Write(p);
+        return 0;
+    }
+    /// <summary>"only" limits the run to some pages, so that several runs can share the work.</summary>
+    public static int All(string dir, string[] only)
+    {
+        var s = new Shell { Left = -6000, Top = -6000, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, ShowActivated = false };
+        s.Show();
+        void Wait(int ms) { var f = new DispatcherFrame(); new DispatcherTimer(TimeSpan.FromMilliseconds(ms), DispatcherPriority.Background, (t, _) => { ((DispatcherTimer)t!).Stop(); f.Continue = false; }, s.Dispatcher).Start(); Dispatcher.PushFrame(f); }
+        void Shot(string n, int ms) { Wait(ms); Save((FrameworkElement)s.Content, 1, Path.Combine(dir, n + ".png")); }
+        if (only.Length == 0 || only.Contains("accueil")) Shot("accueil", 400);
+        foreach (var (w, pages) in new[] { (World.Optimize, Shell.OptPages), (World.Customize, Shell.CusPages) })
+            foreach (var p in pages.Where(p => only.Length == 0 || only.Contains(p.Id))) { s.Go(w, p.Id); Shot(p.Id, p.Id switch { "vue" => 4500, "demarrage" or "nettoyage" or "applis" or "reseau" => 5000, _ => 900 }); }
+        if (only.Contains("maj"))
+        {
+            s.ShowUpdate(new Update(new(9, 9, 0), "", "", 1, ""), -1); s.Go(World.Optimize, "vue"); Shot("maj", 300);
+            s.ShowAppPage(); Shot("maj-page", 500);
+        }
+        s.Close();
+        return 0;
+    }
+}

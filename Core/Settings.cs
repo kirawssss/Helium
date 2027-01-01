@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+namespace Helium.Core;
+
+public sealed class OverlayConfig
+{
+    public bool Enabled { get; set; }
+    public bool Fps { get; set; } = true;
+    public bool Low { get; set; } = true;
+    public bool Cpu { get; set; } = true;
+    public bool Gpu { get; set; } = true;
+    public bool GpuTemp { get; set; } = true;
+    public bool Vram { get; set; }
+    public bool Ram { get; set; } = true;
+    public bool Clock { get; set; }
+    /// <summary>0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.</summary>
+    public int Corner { get; set; }
+    public bool Column { get; set; } = true;
+    public double Scale { get; set; } = 1;
+    public double Background { get; set; } = 0.55;
+    public string Color { get; set; } = "#FFB48C";
+    public int Screen { get; set; }
+}
+
+public sealed class WindowStyle
+{
+    public bool Enabled { get; set; }
+    /// <summary>0 Windows default, 1 none, 2 custom colors.</summary>
+    public int Border { get; set; } = 2;
+    public string Active { get; set; } = "#FF9E7A";
+    public string Inactive { get; set; } = "#3A3033";
+    /// <summary>DWM values: 0 default, 1 square, 2 round, 3 small round.</summary>
+    public int Corner { get; set; }
+    /// <summary>DWM values: 0 default, 2 mica, 3 acrylic, 4 tabbed.</summary>
+    public int Backdrop { get; set; }
+}
+
+public sealed class Theme
+{
+    public string Name { get; set; } = "";
+    public string Accent { get; set; } = "#FF9E7A";
+    public bool DarkApps { get; set; } = true;
+    public bool DarkSystem { get; set; } = true;
+    public bool Transparency { get; set; } = true;
+    public bool AccentOnBar { get; set; }
+    public bool AccentOnTitles { get; set; }
+    /// <summary>Three colors of the matching generated wallpaper: base, glow, second glow.</summary>
+    public string[] Glow { get; set; } = ["#120D10", "#FF9E7A", "#C96BA8"];
+}
+
+public sealed class Settings
+{
+    public bool Autostart { get; set; }
+    public bool AutoUpdate { get; set; } = true;
+    /// <summary>Version that ran last, to say once that an update went through.</summary>
+    public string LastVersion { get; set; } = "";
+    public bool GameMode { get; set; }
+    /// <summary>Power plan used while playing, empty to leave it alone.</summary>
+    public string GamePlan { get; set; } = "";
+    /// <summary>Plan to put back. Kept on disk so a crash cannot leave the PC on the game plan.</summary>
+    public string PlanToRestore { get; set; } = "";
+    public List<string> CloseInGame { get; set; } = [];
+    public bool Reopen { get; set; } = true;
+    public OverlayConfig GameOverlay { get; set; } = new();
+    public OverlayConfig DeskOverlay { get; set; } = new() { Fps = false, Low = false, Corner = 1, Clock = true };
+    public WindowStyle Windows { get; set; } = new();
+    public bool Zones { get; set; }
+    public int ZoneGap { get; set; } = 8;
+    public Dictionary<string, string> ZoneLayouts { get; set; } = [];
+    public int TaskbarOpacity { get; set; } = 100;
+    public bool DarkSchedule { get; set; }
+    public string LightAt { get; set; } = "08:00";
+    public string DarkAt { get; set; } = "19:30";
+    public List<Theme> Themes { get; set; } = [];
+    public bool ThemeWallpaper { get; set; }
+
+    public static string Dir => TestDir ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Helium");
+    public static string? TestDir;
+    private static string FilePath => Path.Combine(Dir, "settings.json");
+    public static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    public static Settings Current { get; private set; } = new();
+
+    public static void Load()
+    {
+        try { if (File.Exists(FilePath)) Current = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        catch (Exception e) when (e is JsonException or IOException)
+        {
+            // keep the unreadable file for the person instead of overwriting it
+            try { File.Copy(FilePath, FilePath + ".illisible", true); } catch { }
+            Current = new();
+        }
+    }
+    public static void Save()
+    {
+        Directory.CreateDirectory(Dir);
+        var tmp = FilePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
+        File.Move(tmp, FilePath, true);
+    }
+}
