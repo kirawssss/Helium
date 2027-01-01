@@ -90,10 +90,12 @@ internal static class Native
     public static string? RealPath(string dir) { using var h = CreateFileW(dir, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); return h.IsInvalid ? null : RealPath(h); }
 
     /// <summary>Deletes through the handle that was checked: a folder swapped for a link in the meantime cannot send the deletion elsewhere.</summary>
-    public static bool DeleteAt(string path, string expected)
+    public static bool DeleteAt(string path, string expected, DateTime? before = null)
     {
         using var h = CreateFileW(path, 0x10080, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero); // DELETE, the link itself rather than its target
         if (h.IsInvalid || !string.Equals(RealPath(h), expected, StringComparison.OrdinalIgnoreCase)) return false;
+        // same for a fresh file put in the place of the old one
+        if (before is { } d && (System.IO.File.GetLastWriteTimeUtc(h) > d || System.IO.File.GetCreationTimeUtc(h) > d)) return false;
         uint f = 0x11; // delete, even when read-only
         if (SetFileInformationByHandle(h, 21, ref f, 4)) return true;
         f = 1; return SetFileInformationByHandle(h, 4, ref f, 1);

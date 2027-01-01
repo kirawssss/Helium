@@ -32,6 +32,9 @@ public static class Themes
         new() { Name = "Brume", Accent = "#4C7396", DarkApps = false, DarkSystem = false, Glow = ["#E3EAF0", "#B5CFE3", "#D3CFE6"] },
     ];
 
+    /// <summary>Name to show: those of Helium's own themes have a translation, those of the person stay as they are.</summary>
+    public static string Label(Theme t) => Builtin.Contains(t) ? t.Name : Lang.Raw(t.Name);
+
     private static IEnumerable<(string path, string name)> Touched() =>
     [
         (Pers, "AppsUseLightTheme"), (Pers, "SystemUsesLightTheme"), (Pers, "EnableTransparency"), (Pers, "ColorPrevalence"),
@@ -58,7 +61,7 @@ public static class Themes
             if (k == null) return;
             foreach (var (p, n) in Touched()) if (k.GetValue(p + "|" + n) is string s) Reg.Restore(Scope.User, p, n, s);
             if (Reg.Get(Scope.User, Origin, "wallpaperChanged") != null)
-                foreach (var v in k.GetValueNames().Where(x => x.StartsWith("wallpaper|"))) if (k.GetValue(v) is string f && File.Exists(f)) Wallpaper.Set(v["wallpaper|".Length..], f);
+                Wallpaper.Put(k.GetValueNames().Where(x => x.StartsWith("wallpaper|")).Select(v => (v["wallpaper|".Length..], k.GetValue(v) as string ?? "")).ToList());
         }
         Reg.DeleteTree(Scope.User, Origin);
         if (HasModeOrigin) SaveMode();
@@ -70,13 +73,13 @@ public static class Themes
     {
         var vals = Touched().Select(x => (x.path, x.name, s: Reg.Snapshot(Scope.User, x.path, x.name))).ToList();
         var mode = Modes.Select(n => (n, s: Reg.Get(Scope.User, ModeOrigin, n) as string)).ToList();
-        var origin = HasOrigin; var walls = wallpaper ? Wallpaper.Get().ToList() : [];
+        var origin = HasOrigin; var changed = Reg.Get(Scope.User, Origin, "wallpaperChanged") != null; var walls = wallpaper ? Wallpaper.Get() : [];
         return () =>
         {
             foreach (var (p, n, s) in vals) Reg.Restore(Scope.User, p, n, s);
             foreach (var (n, s) in mode) if (s != null) Reg.Set(Scope.User, ModeOrigin, n, s, RegistryValueKind.String);
-            foreach (var (mon, file) in walls) if (File.Exists(file)) Wallpaper.Set(mon, file);
-            if (!origin) Reg.DeleteTree(Scope.User, Origin);
+            Wallpaper.Put(walls);
+            if (!origin) Reg.DeleteTree(Scope.User, Origin); else if (!changed) Reg.Delete(Scope.User, Origin, "wallpaperChanged");
             Refresh();
         };
     }
@@ -237,10 +240,16 @@ internal static class Wallpaper
         }
         return res;
     }
-    public static List<(string, string)> Get()
+    /// <summary>Picture of each screen, empty for a plain color.</summary>
+    public static List<(string mon, string file)> Get()
     {
         var d = Com();
-        return Monitors().Select(m => (m.mon, d.GetWallpaper(m.mon))).Where(x => !string.IsNullOrEmpty(x.Item2)).ToList();
+        return Monitors().Select(m => (m.mon, d.GetWallpaper(m.mon) ?? "")).ToList();
+    }
+    public static void Put(List<(string mon, string file)> l)
+    {
+        if (l.Count > 0 && l.All(x => x.file == "")) { Native.SystemParametersInfo(0x14, 0, "", 3); return; } // no picture at all: the plain color shows again
+        foreach (var (mon, file) in l) if (File.Exists(file)) Set(mon, file);
     }
     public static void Set(string mon, string file) { try { Com().SetWallpaper(mon, file); } catch (COMException) { } }
 }

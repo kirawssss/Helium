@@ -25,7 +25,7 @@ public static class Catalog
     {
         const string priv = "Confidentialité", perf = "Performances", game = "Jeux", svc = "Services", pwr = "Alimentation", exp = "Expert";
 
-        yield return new() { Id = "priv.telemetry", Group = priv, Recommended = true, Title = "Données de diagnostic au minimum", Text = "Windows n'envoie plus que les données requises. Paramètres affichera « géré par votre organisation » sur cette page.", Variants = On(new RegOp(Machine, Pol + @"\Windows\DataCollection", "AllowTelemetry", 1)) };
+        yield return new() { Id = "priv.telemetry", Group = priv, Recommended = true, Title = "Données de diagnostic au minimum", Text = "Windows n'envoie plus que les données requises. Paramètres affichera « géré par votre organisation » sur cette page.", Variants = On(new RegOp(Machine, Pol + @"\Windows\DataCollection", "AllowTelemetry", 1, better: 0)) };
         yield return new() { Id = "priv.adid", Group = priv, Recommended = true, Title = "Couper l'identifiant publicitaire", Text = "Les applications ne peuvent plus te suivre entre elles avec cet identifiant.", Variants = On(new RegOp(User, Cv + @"\AdvertisingInfo", "Enabled", 0, 1)) };
         yield return new() { Id = "priv.tailored", Group = priv, Recommended = true, Title = "Couper les expériences personnalisées", Text = "Tes données de diagnostic ne servent plus à choisir des conseils et des pubs.", Variants = On(new RegOp(User, Cv + @"\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0, 1)) };
         yield return new()
@@ -48,12 +48,12 @@ public static class Catalog
         yield return new() { Id = "perf.widgets", Group = perf, Restart = Restart.Explorer, Title = "Supprimer le panneau Widgets", Text = "Retire la météo et les actualités de la barre des tâches, et les processus qui vont avec.", Variants = On(new RegOp(Machine, Pol + @"\Dsh", "AllowNewsAndInterests", 0)) };
         yield return new() { Id = "perf.bgapps", Group = perf, Title = "Bloquer les applications du Store en arrière-plan", Text = "Économise un peu de mémoire.", Warning = "Ces applications n'envoient plus de notifications quand elles sont fermées (Mobile connecté, Alarmes, messageries du Store).", Variants = On(new RegOp(Machine, Pol + @"\Windows\AppPrivacy", "LetAppsRunInBackground", 2)) };
 
-        yield return new() { Id = "game.mode", Group = game, Recommended = true, Title = "Mode Jeu de Windows", Text = "Donne la priorité au jeu et repousse les installations de mises à jour pendant que tu joues.", Variants = On(new RegOp(User, @"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1, 1)) };
+        yield return new() { Id = "game.mode", Group = game, Recommended = true, Title = "Mode Jeu de Windows", Text = "Donne la priorité au jeu et repousse les installations de mises à jour pendant que tu joues.", Variants = On(new RegOp(User, @"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1, 1, noDefault: true)) };
         yield return new() { Id = "game.dvr", Group = game, Recommended = true, Title = "Couper l'enregistrement en arrière-plan de Xbox", Text = "Libère l'encodeur et quelques images par seconde. Medal, OBS et l'application NVIDIA ne sont pas touchés.", Variants = On(new RegOp(User, @"System\GameConfigStore", "GameDVR_Enabled", 0, 1), new RegOp(User, Cv + @"\GameDVR", "AppCaptureEnabled", 0, 1)) };
         yield return new() { Id = "game.windowed", Group = game, Recommended = true, MinBuild = 22000, Title = "Optimiser les jeux en fenêtre", Text = "Réduit la latence des jeux DirectX 10 et 11 en fenêtre ou en plein écran sans bordure.", Variants = On(new ListEntryOp(@"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings", "SwapEffectUpgradeEnable", "1")) };
         yield return new() { Id = "game.hags", Group = game, Restart = Restart.Reboot, Title = "Planification GPU matérielle", Text = "La carte graphique gère sa propre file d'attente. Obligatoire pour la génération d'images DLSS.", Variants = On(new RegOp(Machine, Ccs + @"\Control\GraphicsDrivers", "HwSchMode", 2, 1)) };
         yield return new() { Id = "game.mouse", Group = game, Title = "Couper l'accélération de la souris", Text = "Le curseur suit exactement ta main. Les jeux en entrée brute n'ont jamais d'accélération, réglage ou pas.", Variants = On(new RegOp(User, @"Control Panel\Mouse", "MouseSpeed", "0", "1"), new RegOp(User, @"Control Panel\Mouse", "MouseThreshold1", "0", "6"), new RegOp(User, @"Control Panel\Mouse", "MouseThreshold2", "0", "10")), After = Live.Mouse };
-        yield return new() { Id = "game.sticky", Group = game, Title = "Maj cinq fois n'ouvre plus rien", Text = "Supprime la fenêtre des touches rémanentes qui surgit en plein jeu.", Variants = On(new RegOp(User, @"Control Panel\Accessibility\StickyKeys", "Flags", "506", "510")), After = Live.StickyKeys };
+        yield return new() { Id = "game.sticky", Group = game, Title = "Maj cinq fois n'ouvre plus rien", Text = "Supprime la fenêtre des touches rémanentes qui surgit en plein jeu.", Variants = On(new FlagOffOp(@"Control Panel\Accessibility\StickyKeys", "Flags", 4, 510)), After = Live.StickyKeys };
 
         yield return new() { Id = "svc.diagtrack", Group = svc, Recommended = true, Title = "Service de télémétrie", Text = "Désactive DiagTrack, le service qui collecte et envoie les données d'utilisation.", Variants = On(new ServiceOp("DiagTrack", 4, 2)) };
         yield return new() { Id = "svc.maps", Group = svc, Recommended = true, Title = "Gestionnaire de cartes téléchargées", Text = "Ne sert qu'aux cartes hors connexion de l'application Cartes.", Variants = On(new ServiceOp("MapsBroker", 4, 2)) };
@@ -65,7 +65,7 @@ public static class Catalog
         yield return new() { Id = "pwr.hibernate", Group = pwr, Title = "Supprimer la mise en veille prolongée", Text = "Récupère plusieurs Go sur le disque système.", Warning = "Plus de veille prolongée ni de démarrage rapide. À éviter sur un portable.", Variants = On(new HibernateOp()) };
         yield return new() { Id = "pwr.throttling", Group = pwr, Restart = Restart.Reboot, Title = "Ne plus ralentir les applications en arrière-plan", Text = "Pour un PC fixe : les tâches en arrière-plan gardent toute leur vitesse.", Warning = "Consommation plus élevée, à éviter sur batterie.", Variants = On(new RegOp(Machine, Ccs + @"\Control\Power\PowerThrottling", "PowerThrottlingOff", 1, 0)) };
 
-        yield return new() { Id = "exp.hvci", Group = exp, Expert = true, Restart = Restart.Reboot, Title = "Désactiver l'intégrité de la mémoire", Text = "Peut rendre quelques pour cent d'images par seconde, surtout quand le processeur limite.", Warning = "Un pilote malveillant pourra attaquer le noyau de Windows. Certains anti-triche exigent cette protection et refuseront de lancer le jeu.", Variants = On(new RegOp(Machine, Ccs + @"\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", 0, 0)) };
+        yield return new() { Id = "exp.hvci", Group = exp, Expert = true, Restart = Restart.Reboot, Title = "Désactiver l'intégrité de la mémoire", Text = "Peut rendre quelques pour cent d'images par seconde, surtout quand le processeur limite.", Warning = "Un pilote malveillant pourra attaquer le noyau de Windows. Certains anti-triche exigent cette protection et refuseront de lancer le jeu.", Variants = On(new RegOp(Machine, Ccs + @"\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", 0, noDefault: true)) };
         yield return new() { Id = "exp.vbs", Group = exp, Expert = true, Restart = Restart.Reboot, Title = "Désactiver la sécurité par virtualisation (VBS)", Text = "Retire la couche de virtualisation qui isole les secrets de Windows.", Warning = "Tes identifiants Windows sont moins bien protégés en cas d'infection. Sans effet si elle est verrouillée dans le BIOS ou utilisée par Hyper-V ou WSL.", Variants = On(new RegOp(Machine, Ccs + @"\Control\DeviceGuard", "EnableVirtualizationBasedSecurity", 0)) };
         yield return new() { Id = "exp.timer", Group = exp, Expert = true, MinBuild = 22000, Restart = Restart.Reboot, Title = "Minuteur système global", Text = "Une application qui demande un minuteur précis l'obtient pour tout le système, comme avant Windows 10 2004. Aide certains vieux jeux et limiteurs d'images.", Warning = "Consommation au repos plus élevée. Aucun gain dans la plupart des jeux récents.", Variants = On(new RegOp(Machine, Ccs + @"\Control\Session Manager\kernel", "GlobalTimerResolutionRequests", 1, 0)) };
         yield return new() { Id = "exp.responsiveness", Group = exp, Expert = true, Restart = Restart.Reboot, Title = "Réserver moins de processeur au fond", Text = "La part garantie aux tâches de fond pendant une lecture audio ou vidéo passe de 20 à 10 %.", Warning = "Gain faible. Peut faire craquer un flux ou un enregistrement si le processeur est saturé.", Variants = On(new RegOp(Machine, @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile", "SystemResponsiveness", 10, 20)) };
@@ -112,8 +112,8 @@ public static class Catalog
     [
         ("Nettoyer le registre", "Aucun gain mesurable, et un vrai risque de casser une application."),
         ("Vider la mémoire", "Windows s'en sert comme cache. La vider force à tout relire depuis le disque."),
-        ("NetworkThrottlingIndex et Nagle", "Les jeux en ligne utilisent l'UDP : ces réglages TCP ne changent pas ton ping."),
-        ("Win32PrioritySeparation = 26", "C'est déjà ce que fait la valeur d'origine de Windows pour un PC de bureau."),
+        ("NetworkThrottlingIndex et Nagle", "Nagle ne concerne que le TCP, et presque tous les jeux en ligne utilisent l'UDP. L'autre ne joue que pendant une lecture audio ou vidéo. Aucun ne baisse ton ping."),
+        ("Win32PrioritySeparation = 26", "Écrite en hexadécimal, elle revient à ce que fait déjà Windows sur un PC de bureau. Aucune autre valeur n'a de gain prouvé en jeu."),
         ("Désactiver SysMain", "Sur SSD, il ne coûte presque rien et accélère l'ouverture des applications."),
         ("Désactiver Defender ou Windows Update", "Le gain ne vaut pas un PC infecté."),
     ];
@@ -122,15 +122,15 @@ public static class Catalog
 /// <summary>Makes a registry change take effect in the running session.</summary>
 public static class Live
 {
-    private static int Num(string path, string name) => int.TryParse(Reg.Get(User, path, name) as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
+    private static int Num(string path, string name, int def) => int.TryParse(Reg.Get(User, path, name) as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : def;
     public static void Mouse()
     {
         const string p = @"Control Panel\Mouse";
-        Native.SystemParametersInfo(4, 0, [Num(p, "MouseThreshold1"), Num(p, "MouseThreshold2"), Num(p, "MouseSpeed")], 2);
+        Native.SystemParametersInfo(4, 0, [Num(p, "MouseThreshold1", 6), Num(p, "MouseThreshold2", 10), Num(p, "MouseSpeed", 1)], 2);
     }
     public static void StickyKeys()
     {
-        var s = new Native.STICKYKEYS { cbSize = 8, dwFlags = (uint)Num(@"Control Panel\Accessibility\StickyKeys", "Flags") };
+        var s = new Native.STICKYKEYS { cbSize = 8, dwFlags = (uint)Num(@"Control Panel\Accessibility\StickyKeys", "Flags", 510) };
         Native.SystemParametersInfo(0x3B, 8, ref s, 2);
     }
     public static void Shell()

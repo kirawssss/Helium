@@ -61,7 +61,44 @@ internal static class Tests
             bool no = false; try { Engine.Revert(msi); } catch (InvalidOperationException) { no = true; }
             Is(msi.Locked && no && Dump() == bm, "carte graphique : réglage du pilote intouchable");
             Reg.Delete(Scope.Machine, msiKey, "MSISupported"); Engine.Apply(msi); Is(!msi.Locked && msi.IsOn, "carte graphique : annulable si Helium l'a posé"); Engine.Revert(msi);
-            Is(Catalog.All.Count(t => t.AllOps.Any(o => o.NoDefault)) == 1, "un seul réglage sans valeur d'origine");
+            Is(Catalog.All.Where(t => t.AllOps.Any(o => o.NoDefault)).Select(t => t.Id).SequenceEqual(["game.mode", "exp.hvci", "exp.msi"]), "réglages sans valeur d'origine");
+
+            // a second card installed later is saved before it is changed
+            Engine.Apply(msi); const string gpu2 = @"SYSTEM\CurrentControlSet\Enum\PCI\VEN_10DE\2", msiKey2 = gpu2 + @"\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties";
+            Reg.Set(Scope.Machine, gpu2, "ClassGUID", "{4d36e968-e325-11ce-bfc1-08002be10318}", RegistryValueKind.String); Reg.Set(Scope.Machine, msiKey2, "MSISupported", 0, RegistryValueKind.DWord);
+            Is(!msi.IsOn, "deuxième carte graphique vue"); Engine.Apply(msi); Engine.Revert(msi);
+            Is(Reg.Get(Scope.Machine, msiKey, "MSISupported") == null && Reg.Get(Scope.Machine, msiKey2, "MSISupported") is 0, "deux cartes graphiques : retour exact");
+            Engine.Apply(msi); Reg.DeleteTree(Scope.Machine, gpu2); Engine.Revert(msi); Is(Reg.Open(Scope.Machine, gpu2) == null, "carte graphique retirée : rien n'est recréé");
+
+            // cut off while saving: what was saved counts for nothing, and the next backup is whole
+            var sug = Catalog.Find("priv.suggestions")!; var b2 = Dump(); const string cdm = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+            Reg.Set(Scope.User, cdm, "SoftLandingEnabled", 7, RegistryValueKind.DWord); var b3 = Dump();
+            Reg.Set(Scope.User, @"Software\Helium\Backup\priv.suggestions", sug.AllOps.First().Key, "DWord:9", RegistryValueKind.String);
+            Is(!Engine.HasBackup(sug), "sauvegarde coupée : ignorée"); Engine.Apply(sug); Engine.Revert(sug); Is(Dump() == b3, "sauvegarde coupée : retour exact"); Reg.DeleteTree(Scope.User, cdm);
+
+            // undone twice, from two sessions: the second one changes nothing
+            const string spool = @"SYSTEM\CurrentControlSet\Services\Spooler"; var sp = Catalog.Find("svc.spooler")!;
+            Reg.Set(Scope.Machine, spool, "Start", 3, RegistryValueKind.DWord); Engine.Apply(sp); Engine.Revert(sp); Engine.Revert(sp);
+            Is(Reg.Get(Scope.Machine, spool, "Start") is 3, "annulé deux fois : démarrage manuel gardé"); Reg.Set(Scope.Machine, spool, "Start", 2, RegistryValueKind.DWord);
+
+            // memory integrity: absent is not off, and what Helium did not set stays
+            var hv = Catalog.Find("exp.hvci")!; const string hvk = @"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity";
+            Is(!hv.IsOn && !hv.Locked, "intégrité de la mémoire : absent n'est pas désactivé"); Engine.Revert(hv); Is(Reg.Get(Scope.Machine, hvk, "Enabled") == null, "intégrité de la mémoire : rien écrit");
+            Reg.Set(Scope.Machine, hvk, "Enabled", 0, RegistryValueKind.DWord); Is(hv.Locked, "intégrité de la mémoire : déjà coupée sans Helium"); Reg.DeleteTree(Scope.Machine, hvk);
+
+            // a stricter value is never loosened
+            const string dc = @"SOFTWARE\Policies\Microsoft\Windows\DataCollection"; var tel = Catalog.Find("priv.telemetry")!;
+            Reg.Set(Scope.Machine, dc, "AllowTelemetry", 0, RegistryValueKind.DWord); Is(tel.IsOn, "télémétrie déjà à zéro"); Engine.Apply(tel); Is(Reg.Get(Scope.Machine, dc, "AllowTelemetry") is 0, "télémétrie : jamais remontée"); Engine.Revert(tel); Reg.DeleteTree(Scope.Machine, dc);
+
+            // sticky keys in use stay in use, only the shortcut goes
+            const string sk = @"Control Panel\Accessibility\StickyKeys"; var st = Catalog.Find("game.sticky")!;
+            Reg.Set(Scope.User, sk, "Flags", "511", RegistryValueKind.String); Engine.Apply(st); Is(Reg.Get(Scope.User, sk, "Flags") as string == "507", "touches rémanentes gardées"); Engine.Revert(st); Is(Reg.Get(Scope.User, sk, "Flags") as string == "511", "touches rémanentes : retour exact"); Reg.DeleteTree(Scope.User, sk);
+
+            // what was already in the key of the classic menu stays
+            const string clsid = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"; var cm = Catalog.Find("menu.classic")!;
+            Reg.Set(Scope.User, clsid, "note", "x", RegistryValueKind.String); var b4 = Dump(); Engine.Apply(cm); Engine.Revert(cm); Is(Dump() == b4, "menu classique : le reste de la clé est gardé"); Reg.DeleteTree(Scope.User, clsid);
+            Is(Worker.Alone(() => 5) == 5, "une session à la fois");
+            Reg.DeleteTree(Scope.Machine, gpu2);
 
             // two accounts on one PC: each keeps its own backup, and one made by 0.4.0 still works
             var bing = Catalog.Find("priv.bing")!; var b1 = Dump(); var me = Reg.UserSid;
@@ -78,16 +115,21 @@ internal static class Tests
 
             // measures: real differences told from noise
             List<long> Frames(double ms, int seconds) { var l = new List<long>(); for (double t = 0; t < seconds * 1000.0; t += ms) l.Add(1_000_000_000_000 + (long)(t * 10_000)); return l; }
-            var m60 = Bench.Parse(Bench.Compute(Frames(10, 60)));
-            Is(Math.Abs(m60.Low - 100) < 1 && m60.Slices.Count is 11 or 12 && m60.Slices.All(x => Math.Abs(x - 100) < 1), "mesure : 100 images par seconde");
+            const long s0 = 1_000_000_000_000, s60 = s0 + 600_000_000; string Com(List<long> l) => Bench.Compute(l, s0, s60);
+            var m60 = Bench.Parse(Com(Frames(10, 60)));
+            Is(Math.Abs(m60.Low - 100) < 1 && m60.Slices.Count == 12 && m60.Slices.All(x => Math.Abs(x - 100) < 1), "mesure : 100 images par seconde");
             var hitch = Frames(10, 60); for (int i = 0; i < hitch.Count; i++) if (i >= 3000) hitch[i] += 2_000_000; // one freeze of 200 ms
-            Is(Bench.Parse(Bench.Compute(hitch)).Low < 90, "mesure : un à-coup fait baisser le 1 %");
-            Is(Bench.Compute(Frames(10, 5)) == "" && Bench.Compute([]) == "", "mesure : trop courte refusée");
+            Is(Bench.Parse(Com(hitch)).Low < 90, "mesure : un à-coup fait baisser le 1 %");
+            Is(Com(Frames(10, 5)) == "" && Com([]) == "", "mesure : trop courte refusée"); Is(Com(Frames(10, 40)) == "", "mesure : coupée en route, refusée");
+            Is(Bench.Parse(Com([.. Frames(10, 70), .. Enumerable.Range(1, 500).Select(i => s0 - i * 1000L)])).Slices is { Count: 12 } sl && sl.All(x => Math.Abs(x - 100) < 1), "mesure : les images d'avant et d'après ne comptent pas");
+            Is(FpsTrace.Busiest([new(1, 5), new(2, 5), new(3, 9), new(4, 5)], 0).SequenceEqual([1L, 2, 4]), "mesure : seulement la fenêtre principale du jeu");
             BenchRun Br(bool after, params double[] v) => new() { After = after, Slices = [.. v] };
             Is(Bench.Compare([Br(false, 100, 101, 99, 100)]) == null, "comparatif : un seul côté");
-            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(true, 110, 111, 109, 110)]) is { Real: true, Percent: > 9.5 and < 10.5 }, "comparatif : gain réel");
-            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(true, 102, 101, 101, 102)]) is { Real: false }, "comparatif : trop petit pour compter");
-            Is(Bench.Compare([Br(false, 80, 120, 70, 130), Br(true, 90, 130, 80, 140)]) is { Real: false }, "comparatif : noyé dans les variations");
+            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(true, 110, 111, 109, 110)]) is { Real: false, Enough: false }, "comparatif : une seule mesure par côté ne suffit pas");
+            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(false, 101, 101, 100, 100), Br(true, 110, 111, 109, 110), Br(true, 110, 110, 109, 111)]) is { Real: true, Percent: > 9 and < 10.5 }, "comparatif : gain réel");
+            Is(Bench.Compare([Br(false, 96, 96, 96), Br(false, 104, 104, 104), Br(true, 100, 100, 100), Br(true, 108, 108, 108)]) is { Real: false, Enough: true }, "comparatif : mesures trop différentes entre elles");
+            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(false, 100, 101, 99, 100), Br(true, 102, 101, 101, 102), Br(true, 102, 101, 101, 102)]) is { Real: false, Enough: true }, "comparatif : trop petit pour compter");
+            Is(Bench.Compare([Br(false, 80, 120, 70, 130), Br(false, 80, 120, 70, 130), Br(true, 90, 130, 80, 140), Br(true, 90, 130, 80, 140)]) is { Real: false, Enough: true }, "comparatif : noyé dans les variations");
             string calls = ""; uint inFront = 7; int asked = 0;
             (uint pid, string result) Go(Func<uint> front) { calls = ""; return System.Threading.Tasks.Task.Run(() => Bench.Run((op, a) => { calls += op + a + " "; return System.Threading.Tasks.Task.FromResult(op == "benchend" ? "90|100" : ""); }, front, 1, default)).GetAwaiter().GetResult(); }
             Is(Go(() => inFront) == (7u, "90|100") && calls == "bench0 bench7 benchend ", "mesure : autorisation, puis jeu, puis fin");
@@ -122,7 +164,8 @@ internal static class Tests
             Is(Dns.SameServers("1.1.1.1,1.0.0.1", ["1.1.1.1", "1.0.0.1"]) && Dns.SameServers("", []) && Dns.SameServers(null, []) && !Dns.SameServers("1.1.1.1", []) && Dns.SameServers("2606:4700:4700:0::1111", ["2606:4700:4700::1111"]), "comparaison des DNS");
             const string gone = "{00000000-AAAA-BBBB-CCCC-000000000000}", tcp = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\" + gone;
             Reg.Set(Scope.Machine, tcp, "NameServer", "1.1.1.1", RegistryValueKind.String); Reg.Set(Scope.Machine, @"Software\Helium\Dns", gone, "9.9.9.9|", RegistryValueKind.String);
-            Dns.RestoreAbsent(); Is(Reg.Get(Scope.Machine, tcp, "NameServer") as string == "9.9.9.9" && Reg.Get(Scope.Machine, @"Software\Helium\Dns", gone) == null, "DNS d'une carte débranchée");
+            Is(Dns.Changed().SequenceEqual([gone]), "DNS à rendre, carte absente comprise"); Dns.Restore(gone); Is(Reg.Get(Scope.Machine, tcp, "NameServer") as string == "9.9.9.9" && Reg.Get(Scope.Machine, @"Software\Helium\Dns", gone) == null, "DNS d'une carte débranchée");
+            bool again = false; try { Dns.Restore(gone); } catch (InvalidOperationException) { again = true; } Is(again && Reg.Get(Scope.Machine, tcp, "NameServer") as string == "9.9.9.9", "DNS rendu deux fois : rien n'est effacé");
 
             // kinds survive a snapshot
             foreach (var (val, kind) in new (object, RegistryValueKind)[] { (-5, RegistryValueKind.DWord), (1L << 40, RegistryValueKind.QWord), (new byte[] { 0, 255, 3 }, RegistryValueKind.Binary), (new[] { "a", "b" }, RegistryValueKind.MultiString), ("%SystemRoot%\\x:y", RegistryValueKind.ExpandString) })
@@ -146,6 +189,8 @@ internal static class Tests
             Is(!File.Exists(old) && File.Exists(young) && File.Exists(keep) && File.Exists(held), "nettoyage prudent");
             string link = Path.Combine(c, "t", "lien", "doc.txt"), rt = Native.RealPath(Path.Combine(c, "t"))!;
             Is(!Native.DeleteAt(link, rt + @"\lien\doc.txt") && File.Exists(keep), "dossier remplacé par un lien : rien n'est supprimé ailleurs");
+            Is(!Native.DeleteAt(young, rt + @"\new.tmp", DateTime.UtcNow.AddDays(-2)) && File.Exists(young), "fichier neuf à la place de l'ancien : gardé");
+            Is(Cleaner.Direct(Path.Combine(c, "t", "sub"), c) && !Cleaner.Direct(Path.Combine(c, "t", "lien"), c), "dossier derrière un lien : refusé");
             File.SetAttributes(young, FileAttributes.ReadOnly); Is(Native.DeleteAt(young, rt + @"\new.tmp") && !File.Exists(young), "fichier en lecture seule supprimé");
             Throws(() => Cleaner.CleanMachine("temp"), "l'assistant refuse un dossier utilisateur");
             Throws(() => StartupApps.SetMachine(@"run\..\x", "a", true), "l'assistant refuse un type inconnu");
@@ -153,13 +198,13 @@ internal static class Tests
             Is(StartupApps.ExeOf("\"C:\\A B\\x.exe\" --min") == "C:\\A B\\x.exe" && StartupApps.ExeOf("C:\\A B\\x.exe /s") == "C:\\A B\\x.exe", "chemin des commandes de démarrage");
             Is(GameWatcher.LooksLikeGame(@"D:\SteamLibrary\steamapps\common\Jeu\jeu.exe", false) && !GameWatcher.LooksLikeGame(@"C:\x\chrome.exe", true) && GameWatcher.LooksLikeGame(@"C:\x\inconnu.exe", true) && !GameWatcher.LooksLikeGame(@"C:\x\bloc.exe", false), "détection de jeu");
             Settings.Current.NotGames = [@"C:\x\Inconnu.exe"]; Is(!GameWatcher.LooksLikeGame(@"C:\x\inconnu.exe", true), "application exclue des jeux"); Settings.Current.NotGames = [];
-            var gs = new HashSet<uint>(); var dead = new HashSet<uint>(); (bool, bool) Tr(uint f) => GameWatcher.Track(gs, f, p => !dead.Contains(p));
-            Is(Tr(0) == (false, false) && Tr(1) == (true, false) && Tr(2) == (false, false) && Tr(0) == (false, false), "deux jeux : une seule session"); dead.Add(2); Is(Tr(1) == (false, false), "deux jeux : le premier continue"); dead.Add(1); Is(Tr(0) == (false, true), "deux jeux : fin avec le dernier");
+            var gs = new HashSet<uint>(); var dead = new HashSet<uint>(); bool Tr(uint f) => GameWatcher.Track(gs, f, p => !dead.Contains(p));
+            Is(!Tr(0) && !Tr(1) && !Tr(2) && !Tr(0), "deux jeux : une seule session"); dead.Add(2); Is(!Tr(1), "deux jeux : le premier continue"); dead.Add(1); Is(Tr(0), "deux jeux : fin avec le dernier"); dead.Clear(); Tr(1); dead.Add(1); Is(!Tr(2), "lanceur fermé quand le jeu arrive : la session continue");
 
             // frames: steady 100 fps with one 50 ms hitch
-            var t0 = DateTime.UtcNow.ToFileTimeUtc() - 20_000_000; var frames = Enumerable.Range(0, 300).Select(i => t0 - 30_000_000 + i * 100_000L + (i > 150 ? 400_000 : 0)).ToList();
-            Is(FpsTrace.Compute(frames) is var r && r.StartsWith("100|") && int.Parse(r[4..]) < 60, "calcul des FPS : " + r);
-            Is(FpsTrace.Compute([1]) == "", "FPS sans image");
+            var t0 = FpsTrace.Now - 20_000_000; var frames = Enumerable.Range(0, 300).Select(i => t0 - 30_000_000 + i * 100_000L + (i > 150 ? 400_000 : 0)).ToList();
+            Is(FpsTrace.Compute(frames, FpsTrace.Now) is var r && r.StartsWith("100|") && int.Parse(r[4..]) < 60, "calcul des FPS : " + r);
+            Is(FpsTrace.Compute([1], 2) == "" && FpsTrace.Compute(frames, FpsTrace.Now + 60_000_000) == "", "FPS sans image");
 
             // themes
             Is(Themes.Builtin.All(t => Hue.TryParse(t.Accent, out _) && t.Glow.Length == 3), "thèmes fournis valides");
@@ -212,6 +257,7 @@ internal static class Tests
 
             Updates(Is);
 
+            var clash = 0; System.Threading.Tasks.Parallel.For(0, 200, i => { try { Settings.Current.GamesSeen = [.. Enumerable.Range(0, i % 9).Select(x => "jeu" + x)]; Settings.Save(); } catch { System.Threading.Interlocked.Increment(ref clash); } }); Is(clash == 0, "réglages enregistrés par plusieurs à la fois : " + clash);
             Settings.Current.ZoneGap = 22; Settings.Save(); Settings.Load(); Is(Settings.Current.ZoneGap == 22, "réglages relus");
             File.WriteAllText(Path.Combine(Settings.Dir, "settings.json"), "{cassé"); Settings.Load(); Is(Settings.Current.ZoneGap == 8 && File.Exists(Path.Combine(Settings.Dir, "settings.json.illisible")), "réglages illisibles conservés");
         }
@@ -242,6 +288,7 @@ internal static class Tests
             Lang.Use("en");
             Is(Lang.T("12 réglages conseillés") == "12 recommended settings" && Lang.T("Nettoyage : 7.1 Go") == "Cleanup: 7.1 GB" && Lang.T("Écran 1 : 2560 × 1440, principal") == "Screen 1: 2560 × 1440, main", "anglais : valeurs reprises");
             Is(Lang.T("Mode Jeu de Windows : Réglage inconnu.") == "Windows Game Mode: Unknown setting.", "anglais : morceaux traduits aussi");
+            Is(Lang.T("Papier") == "Paper" && Lang.T(Lang.Raw("Papier")) == "Papier" && Lang.T($"Thème {Lang.Raw("Papier")} appliqué.") is var mine && mine.Contains("Papier") && !mine.Contains('\u0001') && mine != $"Thème Papier appliqué.", "anglais : un nom choisi par la personne reste tel quel");
             Is(Lang.T(@"C:\Jeux\X.exe") == @"C:\Jeux\X.exe" && Cleaner.Size(7_600_000_000) == "7.1 Go", "anglais : le reste intact, point décimal");
             Is(Lang.Notes("## Français\nbonjour\n\n## English\nhello") == "hello" && Lang.Notes("seul") == "seul", "notes en anglais");
             Lang.Use("fr"); Is(Lang.T("Annuler") == "Annuler" && Lang.Notes("## Français\r\nbonjour\r\n\r\n## English\r\nhello") == "bonjour", "notes en français");

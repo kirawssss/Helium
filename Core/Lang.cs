@@ -44,15 +44,21 @@ public static class Lang
         }
     }
 
-    public static string T(string s)
+    private const char Mark = '\u0001';
+    /// <summary>A name given by someone (file, theme, application): shown as it is, even inside a translated sentence. T removes the mark.</summary>
+    public static string Raw(string s) => Mark + s;
+
+    public static string T(string s) => Put(s).Replace(Mark.ToString(), "");
+    private static string Put(string s)
     {
-        if (!En || s.Length == 0) return s;
+        if (!En || s.Length == 0 || s[0] == Mark) return s;
         if (Try(s) is { } t) return t;
         lock (Missing) Missing.Add(s);
         return s;
     }
     private static string? Try(string s)
     {
+        if (s.Length > 0 && s[0] == Mark) return s;
         if (Table.Value.exact.TryGetValue(s, out var t)) return t;
         foreach (var (fr, en) in Table.Value.with)
             if (fr.Match(s) is { Success: true } m)

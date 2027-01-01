@@ -38,6 +38,16 @@ public static class Reg
     public static void Delete(Scope s, string path, string name) { using var k = Open(s, path, true); k?.DeleteValue(name, false); }
     public static void DeleteTree(Scope s, string path) { var (r, p) = Map(s, path); r.DeleteSubKeyTree(p, false); }
 
+    /// <summary>Removes the keys left empty from <paramref name="path"/> up to <paramref name="top"/>: one that holds anything else stays.</summary>
+    public static void Prune(Scope s, string path, string top)
+    {
+        for (; path.Length >= top.Length; path = path[..path.LastIndexOf('\\')])
+        {
+            using (var k = Open(s, path)) if (k is { ValueCount: > 0 } or { SubKeyCount: > 0 }) return;
+            DeleteTree(s, path);
+        }
+    }
+
     public static bool Same(object? a, object? b)
     {
         if (a == null || b == null) return a == null && b == null;

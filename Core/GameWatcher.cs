@@ -26,13 +26,16 @@ public static class PowerPlans
             {
                 if (Native.PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 16, i, b, ref n) != 0) return res;
                 var g = Marshal.PtrToStructure<Guid>(b);
-                uint len = 0; Native.PowerReadFriendlyName(IntPtr.Zero, ref g, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref len);
-                var nb = Marshal.AllocHGlobal((int)len + 2);
-                try { Native.PowerReadFriendlyName(IntPtr.Zero, ref g, IntPtr.Zero, IntPtr.Zero, nb, ref len); res.Add((g, Marshal.PtrToStringUni(nb) ?? g.ToString())); }
-                finally { Marshal.FreeHGlobal(nb); }
+                res.Add((g, Name(g)));
             }
             finally { Marshal.FreeHGlobal(b); }
         }
+    }
+    private static string Name(Guid g)
+    {
+        uint len = 1024; var b = Marshal.AllocHGlobal((int)len);
+        try { return Native.PowerReadFriendlyName(IntPtr.Zero, ref g, IntPtr.Zero, IntPtr.Zero, b, ref len) == 0 && len is > 2 and <= 1024 ? Marshal.PtrToStringUni(b, (int)len / 2).TrimEnd('\0') : g.ToString(); }
+        finally { Marshal.FreeHGlobal(b); }
     }
 }
 
@@ -44,6 +47,10 @@ public static class GameWatcher
 
     private static Timer? _t;
     private static int _busy;
+    private static readonly object Turn = new();
+    private static bool _stopped;
+    /// <summary>Game whose settings are in force, null outside a session.</summary>
+    private static string? _session;
     private static readonly HashSet<uint> Games = [];
     private static readonly List<string> Closed = [];
 
@@ -56,9 +63,10 @@ public static class GameWatcher
     public static void Start()
     {
         RestorePlan();
-        _t ??= new Timer(_ => { if (Interlocked.Exchange(ref _busy, 1) == 0) try { Tick(); } catch { } finally { _busy = 0; } }, null, 1000, 1500);
+        _t ??= new Timer(_ => { if (Interlocked.Exchange(ref _busy, 1) == 0) try { lock (Turn) if (!_stopped) Tick(); } catch { } finally { _busy = 0; } }, null, 1000, 1500);
     }
-    public static void Stop() { _t?.Dispose(); _t = null; EndSession(); }
+    /// <summary>Waits for the check in progress: it could otherwise put the game's power plan on right after this took it off.</summary>
+    public static void Stop() { _stopped = true; _t?.Dispose(); _t = null; lock (Turn) EndSession(); }
 
     public static bool LooksLikeGame(string path, bool fullscreen)
     {
@@ -67,13 +75,13 @@ public static class GameWatcher
         return fullscreen || Folders.Any(f => path.Contains(f, StringComparison.OrdinalIgnoreCase));
     }
     private static bool Ignored(string? path) => path != null && Settings.Current.NotGames.Contains(path, StringComparer.OrdinalIgnoreCase);
-    /// <summary>The session lasts from the first game to the last one, whichever is in front.</summary>
-    internal static (bool begin, bool end) Track(HashSet<uint> games, uint front, Func<uint, bool> alive)
+    /// <summary>The session lasts from the first game to the last one, whichever is in front. True when it just ended.</summary>
+    internal static bool Track(HashSet<uint> games, uint front, Func<uint, bool> alive)
     {
         var had = games.Count > 0;
         if (front != 0) games.Add(front);
         games.RemoveWhere(p => p != front && !alive(p));
-        return (!had && games.Count > 0, had && games.Count == 0);
+        return had && games.Count == 0;
     }
     private static void Remember(string path)
     {
@@ -98,8 +106,9 @@ public static class GameWatcher
         var before = (ForegroundGame, Playing);
         ForegroundGame = game ? pid : 0; ForegroundWindow = game ? h : IntPtr.Zero;
         if (game) { Playing = Path.GetFileNameWithoutExtension(path); Remember(path!); }
-        var (begin, end) = Track(Games, ForegroundGame, p => Alive(p) && !Ignored(Native.ProcessPath(p)));
-        if (begin && Settings.Current.GameMode) BeginSession(path!);
+        var end = Track(Games, ForegroundGame, p => Alive(p) && !Ignored(Native.ProcessPath(p)));
+        // a launcher taken for a game, then the game itself: the one in front decides
+        if (game && Settings.Current.GameMode && !string.Equals(path, _session, StringComparison.OrdinalIgnoreCase)) { _session = path; BeginSession(path!); }
         if (end) { Playing = null; EndSession(); }
         if (before != (ForegroundGame, Playing)) Changed?.Invoke();
     }
@@ -109,9 +118,10 @@ public static class GameWatcher
     private static void BeginSession(string path)
     {
         var s = Settings.Current; var p0 = ProfileFor(s, path);
-        if (Guid.TryParse(p0.Plan, out var plan) && PowerPlans.Active() is { } now && now != plan && s.PlanToRestore == "")
+        if (!Guid.TryParse(p0.Plan, out var plan)) RestorePlan();
+        else if (PowerPlans.Active() is { } now && now != plan)
         {
-            s.PlanToRestore = now.ToString(); Settings.Save();
+            if (s.PlanToRestore == "") { s.PlanToRestore = now.ToString(); Settings.Save(); }
             PowerPlans.Set(plan);
         }
         foreach (var exe in p0.Close)
@@ -124,6 +134,7 @@ public static class GameWatcher
     }
     private static void EndSession()
     {
+        _session = null;
         RestorePlan();
         if (Settings.Current.Reopen) foreach (var exe in Closed.Where(File.Exists)) Sys.Open(exe);
         Closed.Clear();
@@ -131,7 +142,7 @@ public static class GameWatcher
     private static void RestorePlan()
     {
         if (!Guid.TryParse(Settings.Current.PlanToRestore, out var g)) return;
-        PowerPlans.Set(g);
+        if (!PowerPlans.Set(g) && PowerPlans.List().Any(p => p.id == g)) return; // refused for now: tried again at the next session or start
         Settings.Current.PlanToRestore = ""; Settings.Save();
     }
 }

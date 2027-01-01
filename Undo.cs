@@ -12,19 +12,20 @@ internal static class Undo
     public static int Uninstall(bool undo)
     {
         // The administrator who approved may be another account: act on the hive of the person at the screen.
-        Native.GetWindowThreadProcessId(Native.GetShellWindow(), out var pid);
-        Reg.UserSid = pid == 0 ? null : Worker.SidOf(pid);
+        for (int i = 0; i < 20 && Reg.UserSid == null; i++) // Explorer may be restarting
+        {
+            if (i > 0) System.Threading.Thread.Sleep(500);
+            Native.GetWindowThreadProcessId(Native.GetShellWindow(), out var pid);
+            if (pid != 0) Reg.UserSid = Worker.SidOf(pid);
+        }
         Lang.Use("");
+        // without that name, the settings and backups of the wrong account would be touched
+        if (Reg.UserSid == null) return undo ? Report(["Helium n'a pas pu savoir quel compte Windows est ouvert, rien n'a été changé. Rouvre ta session, puis réessaie."]) : 0;
         if (undo)
         {
             var bad = All();
-            foreach (var i in Dns.Changed().ToList()) Try("DNS", () => Dns.Set(i, "restore"), bad);
-            Try("DNS", Dns.RestoreAbsent, bad);
-            if (bad.Count > 0)
-            {
-                try { File.WriteAllLines(Path.Combine(Path.GetTempPath(), "helium-annulation.txt"), bad.Select(Lang.T)); } catch (IOException) { }
-                return 10;
-            }
+            foreach (var id in Dns.Changed()) Try("DNS", () => Dns.Set(id, "restore"), bad);
+            if (bad.Count > 0) return Report(bad);
             if (!Others()) Reg.DeleteTree(Scope.Machine, @"Software\Helium");
             Reg.DeleteTree(Scope.User, @"Software\Helium");
         }
@@ -32,8 +33,18 @@ internal static class Undo
         return 0;
     }
 
+    private static int Report(IEnumerable<string> bad)
+    {
+        try { File.WriteAllLines(Path.Combine(Path.GetTempPath(), "helium-annulation.txt"), bad.Select(Lang.T)); } catch (IOException) { }
+        return 10;
+    }
+
     /// <summary>Backups of other accounts of this PC: they are the only way for them to go back.</summary>
-    internal static bool Others() { using var k = Reg.Open(Scope.Machine, @"Software\Helium\Backup"); return k?.SubKeyCount > 0; }
+    internal static bool Others()
+    {
+        const string root = @"Software\Helium\Backup"; using var k = Reg.Open(Scope.Machine, root);
+        return (k?.GetSubKeyNames() ?? []).Any(n => Reg.Get(Scope.Machine, root + "\\" + n, "when") != null);
+    }
 
     /// <summary>Undoes every tweak and every look. Returns what could not be undone.</summary>
     public static List<string> All()

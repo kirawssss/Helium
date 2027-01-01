@@ -107,7 +107,13 @@ public sealed class Settings
             Current = new();
         }
     }
+    private static readonly object Saving = new();
+    /// <summary>Called from the window and from the game watcher. Lists and dictionaries are replaced, never edited, so that one can be written while the other changes.</summary>
     public static void Save()
+    {
+        lock (Saving) Write();
+    }
+    private static void Write()
     {
         Directory.CreateDirectory(Dir);
         var tmp = FilePath + ".tmp";

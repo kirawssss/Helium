@@ -79,7 +79,7 @@ internal sealed class OverviewPage : Page
         Add(Ui.List(todo.Count == 0
             ? Ui.Row("Tout est en place", $"Les {rec.Count} réglages conseillés sont actifs.")
             : Ui.Row($"{rec.Count - todo.Count} actifs sur {rec.Count}", "Sans risque, sans perte de fonction utile, annulables un par un.", Ui.Btn($"Voir les {todo.Count} restants", () => ApplyAll(todo), "Primary"))));
-        if (Settings.Current.GameMode) Add(Ui.List(Ui.Row("Session de jeu", GameWatcher.Playing is { } p ? $"En cours : {p}" : "Prête. Elle démarre avec ton prochain jeu.")), 12);
+        if (Settings.Current.GameMode) Add(Ui.List(Ui.Row("Session de jeu", GameWatcher.Playing is { } p ? $"En cours : {Lang.Raw(p)}" : "Prête. Elle démarre avec ton prochain jeu.")), 12);
     }
 
     private static (Grid, TextBlock, TextBlock) Meter(string name, Spectrum s)
@@ -142,7 +142,7 @@ internal sealed class TweaksPage : Page
             if (g.Key == "Barre des tâches" && q == "") rows.Insert(0, Opacity());
             _list.Children.Add(Ui.List(rows));
         }
-        if (hit.Count == 0) _list.Children.Add(Ui.Text($"Aucun réglage ne correspond à « {q} ».", 14, "Soft", 26));
+        if (hit.Count == 0) _list.Children.Add(Ui.Text($"Aucun réglage ne correspond à « {Lang.Raw(q)} ».", 14, "Soft", 26));
         if (w == World.Optimize && !expert && q == "")
         {
             _list.Children.Add(Ui.Head("Ce que Helium ne fera pas"));
@@ -165,7 +165,7 @@ internal sealed class StartupPage : Page
             Children.Remove(load);
             if (l.Count == 0) { Add(Ui.Text("Aucune application ne se lance avec Windows.", 14, "Soft"), 20); return; }
             Add(Ui.Head($"{l.Count(x => x.Enabled)} actives sur {l.Count}"));
-            Add(Ui.List(l.Select(e => Ui.Row(e.Name, e.Publisher != "" ? e.Publisher : e.Path ?? "", Ui.Switch(e.Enabled, on => StartupApps.Set(e, on)), e.Machine ? [Ui.Chip("Tous les comptes")] : []))));
+            Add(Ui.List(l.Select(e => Ui.Row(Lang.Raw(e.Name), Lang.Raw(e.Publisher != "" ? e.Publisher : e.Path ?? ""), Ui.Switch(e.Enabled, on => StartupApps.Set(e, on)), e.Machine ? [Ui.Chip("Tous les comptes")] : []))));
         };
     }
 }
@@ -248,7 +248,7 @@ internal sealed class NetworkPage : Page
         Add(Ui.Head($"{nic.Name} : {(now.Length > 0 ? string.Join(", ", now) : "DNS inconnu")}"));
         var cells = new List<(string ip, TextBlock t)>();
         TextBlock Cell(string ip) { var t = new TextBlock { Text = "…", FontFamily = Ui.Num, FontSize = 15, Width = 74, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }; cells.Add((ip, t)); return t; }
-        async Task Use(string id) { await Elevated.Call("dns", Dns.Index(nic).ToString(), id); await Task.Delay(600); Shell.Current?.Go(World.Optimize, "reseau"); Shell.Current?.Toast(id == "restore" ? "Ton DNS d'origine est revenu." : "DNS changé."); }
+        async Task Use(string id) { await Elevated.Call("dns", nic.Id, id); await Task.Delay(600); Shell.Current?.Go(World.Optimize, "reseau"); Shell.Current?.Toast(id == "restore" ? "Ton DNS d'origine est revenu." : "DNS changé."); }
         var rows = new List<UIElement>();
         if (now.Length > 0 && !Dns.Providers.Any(p => p.V4.Contains(now[0]))) rows.Add(Ui.Row("DNS actuel", "Celui de ta box ou de ton opérateur.", Cell(now[0])));
         foreach (var p in Dns.Providers)
@@ -283,11 +283,11 @@ internal sealed class GamePage : Page
         void Fill()
         {
             host.Children.Clear();
-            var rows = s.CloseInGame.ToList().Select(x => (UIElement)Ui.Row(Path.GetFileNameWithoutExtension(x), x, Ui.Btn("Retirer", () => { s.CloseInGame.Remove(x); Settings.Save(); Fill(); }, "Quiet"))).ToList();
+            var rows = s.CloseInGame.ToList().Select(x => (UIElement)Ui.Row(Lang.Raw(Path.GetFileNameWithoutExtension(x)), Lang.Raw(x), Ui.Btn("Retirer", () => { s.CloseInGame = s.CloseInGame.Where(y => y != x).ToList(); Settings.Save(); Fill(); }, "Quiet"))).ToList();
             rows.Add(Ui.Row("Ajouter une application", "Elle reçoit une demande de fermeture normale, rien n'est forcé.", Ui.Btn("Choisir…", () =>
             {
                 var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Applications") + "|*.exe", Title = Ui.T("Application à fermer en jeu") };
-                if (d.ShowDialog() == true && !s.CloseInGame.Contains(d.FileName)) { s.CloseInGame.Add(d.FileName); Settings.Save(); Fill(); }
+                if (d.ShowDialog() == true && !s.CloseInGame.Contains(d.FileName)) { s.CloseInGame = [.. s.CloseInGame, d.FileName]; Settings.Save(); Fill(); }
             })));
             host.Children.Add(Ui.List(rows));
         }
@@ -303,7 +303,7 @@ internal sealed class GamePage : Page
                 var on = Ui.Switch(!s.NotGames.Contains(x, StringComparer.OrdinalIgnoreCase), v => { s.NotGames = v ? s.NotGames.Where(y => !y.Equals(x, StringComparison.OrdinalIgnoreCase)).ToList() : [.. s.NotGames, x]; Settings.Save(); });
                 var prof = Ui.Btn("Profil…", () => Profile(x, name, plans));
                 System.Windows.Automation.AutomationProperties.SetName(on, name); System.Windows.Automation.AutomationProperties.SetName(prof, Ui.T("Profil…") + " " + name);
-                return (UIElement)Ui.Row(name, x, Ui.Across(prof, on), s.Profiles.ContainsKey(x) ? [Ui.Chip("Profil à part", true)] : []);
+                return (UIElement)Ui.Row(Lang.Raw(name), Lang.Raw(x), Ui.Across(prof, on), s.Profiles.ContainsKey(x) ? [Ui.Chip("Profil à part", true)] : []);
             })));
         Add(Ui.Text("Éteins ce qui n'est pas un jeu : la session et l'overlay l'ignoreront. Un profil donne à un jeu ses propres réglages de session.", 13, "Soft", 10));
     }
@@ -318,7 +318,7 @@ internal sealed class GamePage : Page
         {
             more.Children.Clear();
             var rows = new List<UIElement> { Ui.Row("Mode d'alimentation", "", Ui.Choice(plans.Select(p => p.name).Prepend("Ne pas changer"), Math.Max(0, ids.IndexOf(plan)), i => { plan = ids[i]; })) };
-            rows.AddRange(close.Select(x => Ui.Row(Path.GetFileNameWithoutExtension(x), x, Ui.Btn("Retirer", () => { close.Remove(x); Fill(); }, "Quiet"))));
+            rows.AddRange(close.Select(x => Ui.Row(Lang.Raw(Path.GetFileNameWithoutExtension(x)), Lang.Raw(x), Ui.Btn("Retirer", () => { close.Remove(x); Fill(); }, "Quiet"))));
             rows.Add(Ui.Row("Application à fermer", "", Ui.Btn("Choisir…", () =>
             {
                 var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Applications") + "|*.exe", Title = Ui.T("Application à fermer en jeu") };
@@ -328,7 +328,7 @@ internal sealed class GamePage : Page
         }
         Fill();
         var p = new StackPanel { Children = { Ui.List(Ui.Row("Réglages propres à ce jeu", "Éteint, il suit les réglages communs de la page.", Ui.Switch(own, v => { own = v; more.IsEnabled = v; more.Opacity = v ? 1 : .5; }))), more } };
-        if (!await Shell.Current!.Ask(name, p, "Enregistrer")) return;
+        if (!await Shell.Current!.Ask(Lang.Raw(name), p, "Enregistrer")) return;
         var all = new Dictionary<string, GameProfile>(s.Profiles); // replaced, never edited: the watcher reads it from its own thread
         if (own) all[path] = new() { Plan = plan, Close = close }; else all.Remove(path);
         s.Profiles = all; Settings.Save(); Shell.Current?.Go(World.Optimize, "jeu");
@@ -340,7 +340,7 @@ internal sealed class HistoryPage : Page
     public HistoryPage(World w) : base("Historique", w == World.Optimize ? "Ce que Helium a changé côté optimisation. Annuler remet la valeur d'avant." : "Ce que Helium a changé dans l'apparence. Annuler remet la valeur d'avant.")
     {
         var h = Engine.History(w);
-        var rows = h.Select(c => (UIElement)Ui.Row(c.Tweak.Title, c.When.ToString("g", Ui.Culture), Ui.Btn(Lang.En ? "Undo" : "Annuler", async () => { await Do.Revert(c.Tweak); Shell.Current?.Need(c.Tweak.Restart); Again(w); }))).ToList();
+        var rows = h.Select(c => (UIElement)Ui.Row(c.Tweak.Title, c.When.ToString("g", Ui.Culture), Ui.Btn(Lang.En ? "Undo" : "Annuler", async () => { await Do.Revert(c.Tweak, true); Shell.Current?.Need(c.Tweak.Restart); Again(w); }))).ToList();
         void Extra(bool has, string title, Action undo) { if (has) rows.Add(Ui.Row(title, "", Ui.Btn(Lang.En ? "Undo" : "Annuler", () => { Shell.Current?.EndTrial(false); undo(); Again(w); }))); }
         if (w == World.Customize)
         {

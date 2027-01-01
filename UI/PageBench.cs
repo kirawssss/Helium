@@ -19,7 +19,7 @@ internal sealed class BenchPage : Page
         Add(Ui.List(
             Ui.Row("1. Choisis une scène", "Toujours la même : un test intégré au jeu, ou un endroit que tu peux refaire à l'identique. Coupe la limite d'images et la synchronisation verticale."),
             Ui.Row("2. Mesure avant, deux fois", "Lance la mesure, retourne dans le jeu. Un son marque le début, un autre la fin, une minute plus tard."),
-            Ui.Row("3. Change un seul réglage, puis mesure après", "Redémarre si le réglage le demande. Deux mesures de chaque côté valent mieux qu'une.")));
+            Ui.Row("3. Change un seul réglage, puis mesure après", "Redémarre si le réglage le demande. Là aussi, deux fois.")));
         Add(_results);
         void On() => Dispatcher.InvokeAsync(() => { State(); if (Bench.State == Bench.Step.Idle) Results(); });
         WhileShown(() => Bench.Changed += On, () => Bench.Changed -= On);
@@ -45,10 +45,10 @@ internal sealed class BenchPage : Page
         _results.Children.Clear();
         foreach (var g in Settings.Current.Runs.GroupBy(r => r.Game, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Max(r => r.When)))
         {
-            _results.Children.Add(Ui.Head(Path.GetFileNameWithoutExtension(g.Key)));
+            _results.Children.Add(Ui.Head(Lang.Raw(Path.GetFileNameWithoutExtension(g.Key))));
             var v = Bench.Compare(g);
-            string title = v == null ? "Il manque l'autre mesure" : !v.Real ? "Aucune différence mesurable" : v.Percent > 0 ? $"{v.Percent:0} % d'images en plus" : $"{-v.Percent:0} % d'images en moins";
-            string text = v == null ? "Mesure avant et après pour comparer." : v.Real ? "L'écart dépasse les variations normales de la mesure." : "L'écart est trop petit ou se confond avec les variations normales. Ce changement n'apporte rien ici.";
+            string title = v == null ? "Il manque l'autre mesure" : !v.Enough ? "Pas encore de verdict" : !v.Real ? "Aucune différence mesurable" : v.Percent > 0 ? $"{v.Percent:0} % d'images en plus" : $"{-v.Percent:0} % d'images en moins";
+            string text = v == null ? "Mesure avant et après pour comparer." : !v.Enough ? "Il faut deux mesures de chaque côté : une seule ne dit pas si l'écart vient du réglage ou du hasard." : v.Real ? "L'écart dépasse les variations normales de la mesure." : "L'écart est trop petit ou se confond avec les variations normales. Ce changement n'apporte rien ici.";
             var rows = new List<UIElement> { Ui.Row(title, text, Ui.Btn("Effacer", () => { Settings.Current.Runs = Settings.Current.Runs.Where(r => !r.Game.Equals(g.Key, StringComparison.OrdinalIgnoreCase)).ToList(); Settings.Save(); Results(); }, "Quiet")) };
             var max = g.Max(r => r.Slices.Average());
             foreach (var side in g.GroupBy(r => r.After).OrderBy(x => x.Key)) rows.Add(Bar(side.Key ? "Après" : "Avant", side.ToList(), max));

@@ -93,7 +93,7 @@ public static class Worker
             while (r.ReadLine() is { } line)
             {
                 Reply rep;
-                try { rep = new(true, Handle(JsonSerializer.Deserialize<Request>(line)!)); }
+                try { var q = JsonSerializer.Deserialize<Request>(line)!; rep = new(true, q.Op is "apply" or "revert" or "dns" ? Alone(() => Handle(q)) : Handle(q)); }
                 catch (Exception e) { rep = new(false, e.Message); }
                 w.WriteLine(JsonSerializer.Serialize(rep));
             }
@@ -103,12 +103,29 @@ public static class Worker
         return 0;
     }
 
+    /// <summary>Settings of the whole PC are changed by one session at a time.</summary>
+    internal static T Alone<T>(Func<T> act)
+    {
+        Mutex m;
+        try { m = new Mutex(false, @"Global\Helium-Machine"); } catch (UnauthorizedAccessException) { return act(); } // name taken by another program
+        using (m)
+        {
+            bool mine; try { mine = m.WaitOne(60000); } catch (AbandonedMutexException) { mine = true; }
+            if (!mine) throw new InvalidOperationException("Une autre session modifie déjà les réglages de ce PC. Réessaie dans un instant.");
+            try { return act(); } finally { m.ReleaseMutex(); }
+        }
+    }
+
     internal static string? SidOf(uint pid)
     {
         var h = Native.OpenProcess(0x1000, false, pid);
-        if (h == IntPtr.Zero || !Native.OpenProcessToken(h, 8, out var t)) return null;
-        try { using var id = new WindowsIdentity(t); return id.User?.Value; }
-        finally { Native.CloseHandle(t); Native.CloseHandle(h); }
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            if (!Native.OpenProcessToken(h, 8, out var t)) return null;
+            try { using var id = new WindowsIdentity(t); return id.User?.Value; } finally { Native.CloseHandle(t); }
+        }
+        finally { Native.CloseHandle(h); }
     }
 
     private static Tweak AdminTweak(string id) => Catalog.Find(id) is { Admin: true } t ? t : throw new ArgumentException("Réglage inconnu.");
@@ -121,12 +138,13 @@ public static class Worker
                 var t = AdminTweak(q.A); var v = int.Parse(q.B);
                 if (v < 0 || v >= t.Variants.Length) throw new ArgumentException("Choix inconnu.");
                 Engine.Apply(t, v); return "";
-            case "revert": Engine.Revert(AdminTweak(q.A)); return "";
+            case "revert": Engine.Revert(AdminTweak(q.A), q.B == "1"); return "";
             case "startup": StartupApps.SetMachine(q.A, q.B, q.C == "1"); return "";
             case "clean": return Cleaner.CleanMachine(q.A).ToString();
             case "measure": return Cleaner.MeasureMachine(q.A).ToString();
-            case "dns": Dns.Set(int.Parse(q.A), q.B); return "";
+            case "dns": Dns.Set(q.A, q.B); return "";
             case "fps": return FpsTrace.Read(uint.Parse(q.A));
+            case "hello": return ""; // only asks for the Windows permission
             case "bench": FpsTrace.BenchBegin(uint.Parse(q.A)); return "";
             case "benchend": return FpsTrace.BenchEnd();
             case "fpsstop": FpsTrace.Stop(); return "";
@@ -148,9 +166,10 @@ public static class Do
         if (t.Admin) await Elevated.Call("apply", t.Id, variant.ToString()); else await Task.Run(() => Engine.Apply(t, variant));
         await Settle(t);
     }
-    public static async Task Revert(Tweak t)
+    /// <summary>"saved": only if there is still something saved. Asked from a list, which may show what was undone since.</summary>
+    public static async Task Revert(Tweak t, bool saved = false)
     {
-        if (t.Admin) await Elevated.Call("revert", t.Id); else await Task.Run(() => Engine.Revert(t));
+        if (t.Admin) await Elevated.Call("revert", t.Id, saved ? "1" : ""); else await Task.Run(() => Engine.Revert(t, saved));
         await Settle(t);
     }
     /// <summary>Undoes several tweaks, administrator ones first so that a refusal stops everything. Returns how many failed.</summary>
@@ -158,7 +177,7 @@ public static class Do
     {
         int bad = 0; var need = Restart.None;
         foreach (var t in l.OrderByDescending(t => t.Admin))
-            try { await Revert(t); if (t.Restart > need) need = t.Restart; } catch (OperationCanceledException) { throw; } catch { bad++; }
+            try { await Revert(t, true); if (t.Restart > need) need = t.Restart; } catch (OperationCanceledException) { throw; } catch { bad++; }
         return (bad, need);
     }
     private static async Task Settle(Tweak t)

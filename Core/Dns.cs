@@ -37,27 +37,28 @@ public static class Dns
         }
         catch (SocketException) { return null; }
     }
-    public static int Index(NetworkInterface n) => n.GetIPProperties().GetIPv4Properties().Index;
+    private static int Index(NetworkInterface n) => n.Supports(NetworkInterfaceComponent.IPv4) ? n.GetIPProperties().GetIPv4Properties().Index : n.GetIPProperties().GetIPv6Properties().Index;
     public static string[] Servers(NetworkInterface n) => n.GetIPProperties().DnsAddresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(a => a.ToString()).ToArray();
     public static bool HasBackup(NetworkInterface n) => Reg.Get(Scope.Machine, Backup, n.Id) != null;
 
-    internal static IEnumerable<int> Changed()
-    {
-        foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) if (n.Supports(NetworkInterfaceComponent.IPv4) && HasBackup(n)) yield return Index(n);
-    }
+    /// <summary>Every card Helium changed, plugged in or not.</summary>
+    internal static List<string> Changed() { using var k = Reg.Open(Scope.Machine, Backup); return [.. k?.GetValueNames() ?? []]; }
 
-    /// <summary>Cards unplugged or removed since: Windows reads these values when they come back.</summary>
-    internal static void RestoreAbsent()
+    private static NetworkInterface? Card(string guid) => NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => string.Equals(n.Id, guid, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Puts back the addresses found before the first change. The backup goes away only once both families are seen to be back.</summary>
+    internal static void Restore(string guid)
     {
-        using var k = Reg.Open(Scope.Machine, Backup);
-        var here = NetworkInterface.GetAllNetworkInterfaces().Select(n => n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var id in k?.GetValueNames() ?? [])
+        if ((Reg.Get(Scope.Machine, Backup, guid) as string)?.Split('|') is not [var a, var b]) throw new InvalidOperationException("Il n'y a plus de DNS d'origine à remettre pour cette carte : c'est déjà fait.");
+        var nic = Card(guid);
+        void Family(NetworkInterfaceComponent c, string name, string key, string saved)
         {
-            if (here.Contains(id)) continue;
-            var parts = ((k!.GetValue(id) as string) ?? "|").Split('|');
-            Direct(V4Key(id), parts[0]); Direct(V6Key(id), parts[1]);
-            Reg.Delete(Scope.Machine, Backup, id);
+            // card unplugged, or this protocol switched off on it: Windows reads the value when it comes back
+            if (nic?.Supports(c) != true) { Direct(key, saved); return; }
+            var want = Addresses(saved); Put(name, Index(nic), want, false); Check(key, want);
         }
+        Family(NetworkInterfaceComponent.IPv4, "ipv4", V4Key(guid), a); Family(NetworkInterfaceComponent.IPv6, "ipv6", V6Key(guid), b);
+        Reg.Delete(Scope.Machine, Backup, guid);
     }
     private static void Direct(string path, string servers) { using (var k = Reg.Open(Scope.Machine, path)) if (k == null) return; Reg.Set(Scope.Machine, path, "NameServer", servers, RegistryValueKind.String); }
 
@@ -92,31 +93,18 @@ public static class Dns
         return b.ToArray();
     }
 
-    /// <summary>Runs in the elevated helper. "restore" puts back the addresses found before the first change.</summary>
-    internal static void Set(int index, string id)
+    /// <summary>Runs in the elevated helper, for the card with this identifier. "restore" puts back what was there before the first change.</summary>
+    internal static void Set(string guid, string id)
     {
-        var nic = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Supports(NetworkInterfaceComponent.IPv4) && Index(n) == index) ?? throw new ArgumentException("Carte réseau introuvable.");
-        string[] v4, v6;
-        if (id == "restore")
-        {
-            var parts = ((Reg.Get(Scope.Machine, Backup, nic.Id) as string) ?? "|").Split('|');
-            v4 = Addresses(parts[0]); v6 = Addresses(parts[1]);
-        }
+        if (id == "restore") Restore(guid);
         else
         {
             var p = Providers.FirstOrDefault(x => x.Id == id) ?? throw new ArgumentException("Serveur inconnu.");
-            v4 = p.V4; v6 = p.V6;
-            if (Reg.Get(Scope.Machine, Backup, nic.Id) == null)
+            var nic = Card(guid); if (nic?.Supports(NetworkInterfaceComponent.IPv4) != true) throw new ArgumentException("Carte réseau introuvable.");
+            if (!HasBackup(nic))
                 Reg.Set(Scope.Machine, Backup, nic.Id, (Reg.Get(Scope.Machine, V4Key(nic.Id), "NameServer") as string ?? "") + "|" + (Reg.Get(Scope.Machine, V6Key(nic.Id), "NameServer") as string ?? ""), RegistryValueKind.String);
-        }
-        Put("ipv4", index, v4, true);
-        Put("ipv6", index, v6, nic.Supports(NetworkInterfaceComponent.IPv6) && id != "restore");
-        if (id == "restore")
-        {
-            // the backup goes away only once both families are seen to be back
-            Check(V4Key(nic.Id), v4);
-            if (nic.Supports(NetworkInterfaceComponent.IPv6)) Check(V6Key(nic.Id), v6); else Direct(V6Key(nic.Id), string.Join(',', v6));
-            Reg.Delete(Scope.Machine, Backup, nic.Id);
+            Put("ipv4", Index(nic), p.V4, true);
+            Put("ipv6", Index(nic), p.V6, nic.Supports(NetworkInterfaceComponent.IPv6));
         }
         Sys.Run("ipconfig.exe", "/flushdns", false);
     }

@@ -29,16 +29,41 @@ internal static unsafe class FpsTrace
     private static ulong _session, _trace;
     private static RecordCallback? _cb;
     private static uint _pid;
-    private static readonly List<long> Api = [], Kern = [];
+    /// <summary>When a frame was presented (100 ns, on a clock that never jumps), and through which swap chain.</summary>
+    internal readonly record struct Frame(long At, ulong Chain);
+    private static readonly List<Frame> Api = [], Kern = [];
+    private static readonly double Ticks = 1e7 / System.Diagnostics.Stopwatch.Frequency;
+    internal static long Now => (long)(System.Diagnostics.Stopwatch.GetTimestamp() * Ticks);
+    /// <summary>One request at a time: the idle check below has its own thread.</summary>
+    private static readonly object Turn = new();
+    private static long _asked;
+    private static Timer? _idle;
 
     // a whole measure, kept apart from the live reading
     private static uint _benchPid;
-    private static readonly List<long> BenchApi = [], BenchKern = [];
+    private static long _benchFrom;
+    private static readonly List<Frame> BenchApi = [], BenchKern = [];
     /// <summary>0 only starts the tracing; a process starts a measure.</summary>
-    public static void BenchBegin(uint pid) { if (_session == 0) Start(); lock (Api) { BenchApi.Clear(); BenchKern.Clear(); _benchPid = pid; } }
+    public static void BenchBegin(uint pid)
+    {
+        lock (Turn) { _asked = Now; if (_session == 0) Start(); lock (Api) { BenchApi.Clear(); BenchKern.Clear(); _benchFrom = Now; _benchPid = pid; } }
+    }
     public static string BenchEnd()
     {
-        lock (Api) { _benchPid = 0; var r = Bench.Compute(BenchApi.Count > 100 ? BenchApi : BenchKern); BenchApi.Clear(); BenchKern.Clear(); return r; }
+        lock (Turn)
+        {
+            _asked = Now; if (_benchPid == 0) return ""; // never started, or cut off on the way
+            var end = Now;
+            fixed (byte* p = Props()) ControlTraceW(_session, Session, p, 3); // the last frames still wait in Windows' buffers
+            Thread.Sleep(400);
+            lock (Api) { _benchPid = 0; var r = Bench.Compute(Busiest(BenchApi.Count > 100 ? BenchApi : BenchKern, 0), _benchFrom, end); BenchApi.Clear(); BenchKern.Clear(); return r; }
+        }
+    }
+    /// <summary>A game may present small side windows too: only its busiest swap chain counts.</summary>
+    internal static List<long> Busiest(List<Frame> l, long since)
+    {
+        var chain = l.Where(f => f.At >= since).GroupBy(f => f.Chain).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key;
+        return l.Where(f => f.Chain == chain).Select(f => f.At).ToList();
     }
 
     private static byte[] Props()
@@ -47,7 +72,7 @@ internal static unsafe class FpsTrace
         fixed (byte* p = b)
         {
             *(uint*)p = (uint)b.Length;
-            *(uint*)(p + 40) = 2;          // timestamps: system time
+            *(uint*)(p + 40) = 1;          // timestamps: performance counter, which a clock correction does not move
             *(uint*)(p + 44) = 0x20000;    // WNODE_FLAG_TRACED_GUID
             *(uint*)(p + 48) = 64;         // buffer size, KB
             *(uint*)(p + 64) = 0x100;      // real time
@@ -87,7 +112,7 @@ internal static unsafe class FpsTrace
             new Span<byte>(log, 448).Clear();
             var name = Marshal.StringToHGlobalUni(Session);
             *(IntPtr*)(log + 8) = name;
-            *(uint*)(log + 28) = 0x10000100; // real time, event records
+            *(uint*)(log + 28) = 0x10001100; // real time, event records, raw timestamps
             *(IntPtr*)(log + 424) = Marshal.GetFunctionPointerForDelegate(_cb);
             _trace = OpenTraceW(log);
             Marshal.FreeHGlobal(name);
@@ -96,37 +121,55 @@ internal static unsafe class FpsTrace
             new Thread(() => { var h = t; ProcessTrace(&h, 1, IntPtr.Zero, IntPtr.Zero); }) { IsBackground = true, Name = "ETW" }.Start();
         }
         catch { Stop(); throw; }
+        // nobody has asked for anything in a while (game closed): stop watching every program of the PC
+        _idle ??= new Timer(_ => { lock (Turn) if (_session != 0 && _benchPid == 0 && Now - _asked > 150_000_000) Stop(); }, null, 5000, 5000);
     }
 
     private static void OnRecord(byte* r)
     {
         var from = *(uint*)(r + 12);
         if (from == 0 || from != _pid && from != _benchPid) return;
-        var kern = *(Guid*)(r + 24) == Kernel; var list = kern ? Kern : Api;
+        var who = *(Guid*)(r + 24); var kern = who == Kernel; var list = kern ? Kern : Api;
+        var f = new Frame((long)(*(long*)(r + 16) * Ticks), 0);
+        if (!kern)
+        {
+            // both DirectX events start with the swap chain, then the flags
+            var size = (*(ushort*)(r + 4) & 0x20) != 0 ? 4 : 8; var data = *(byte**)(r + 96);
+            if (*(ushort*)(r + 86) >= size + 4)
+            {
+                if (who == Dxgi && (*(uint*)(data + size) & 1) != 0) return; // DXGI_PRESENT_TEST: a question, no image
+                f = f with { Chain = size == 4 ? *(uint*)data : *(ulong*)data };
+            }
+        }
         lock (Api)
         {
-            if (from == _benchPid) { var l = kern ? BenchKern : BenchApi; if (l.Count < 600_000) l.Add(*(long*)(r + 16)); }
+            if (from == _benchPid && f.At >= _benchFrom) { var l = kern ? BenchKern : BenchApi; if (l.Count < 600_000) l.Add(f); }
             if (from != _pid) return;
-            list.Add(*(long*)(r + 16)); if (list.Count > 20000) list.RemoveRange(0, 10000); }
+            list.Add(f); if (list.Count > 20000) list.RemoveRange(0, 10000);
+        }
     }
 
     /// <summary>"fps|1% low" over the last seconds, or "" while there is no frame.</summary>
     public static string Read(uint pid)
     {
-        if (_session == 0) Start();
-        lock (Api)
+        lock (Turn)
         {
-            if (pid != _pid) { _pid = pid; Api.Clear(); Kern.Clear(); return ""; }
-            return Compute(Api.Count > 10 ? Api : Kern);
+            _asked = Now; if (_session == 0) Start();
+            lock (Api)
+            {
+                if (pid != _pid) { _pid = pid; Api.Clear(); Kern.Clear(); return ""; }
+                Api.RemoveAll(f => f.At < _asked - 110_000_000); Kern.RemoveAll(f => f.At < _asked - 110_000_000);
+                return Compute(Busiest(Api.Count > 10 ? Api : Kern, _asked - 30_000_000), _asked);
+            }
         }
     }
 
-    internal static string Compute(List<long> t)
+    internal static string Compute(List<long> t, long now)
     {
         if (t.Count < 3) return "";
         t.Sort();
         var end = t[^1];
-        if (DateTime.UtcNow.ToFileTimeUtc() - end > 30_000_000 && end > 100_000_000_000) { t.Clear(); return ""; } // nothing for 3 s
+        if (now - end > 30_000_000) return ""; // nothing for 3 s
         t.RemoveAll(x => x < end - 100_000_000); // ten seconds for the lows
         var last = t.Where(x => x > end - 10_000_000).ToList();
         if (last.Count < 2) return "";
@@ -140,9 +183,12 @@ internal static unsafe class FpsTrace
 
     public static void Stop()
     {
-        if (_session == 0) return;
-        fixed (byte* p = Props()) ControlTraceW(_session, Session, p, 1);
-        if (_trace is not 0 and not ulong.MaxValue) CloseTrace(_trace);
-        _session = 0; _trace = 0; _pid = 0; _benchPid = 0;
+        lock (Turn)
+        {
+            if (_session == 0) return;
+            fixed (byte* p = Props()) ControlTraceW(_session, Session, p, 1);
+            if (_trace is not 0 and not ulong.MaxValue) CloseTrace(_trace);
+            _session = 0; _trace = 0; _pid = 0; _benchPid = 0;
+        }
     }
 }

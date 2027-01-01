@@ -24,31 +24,51 @@ public abstract class Op
     public virtual bool NoDefault => false;
     public abstract bool IsOn { get; }
     public abstract string Snapshot();
+    /// <summary>Completes an earlier snapshot with what this PC did not have yet, such as a second graphics card.</summary>
+    public virtual string Merge(string earlier) => earlier;
     public abstract void Apply();
     public abstract void Restore(string snapshot);
     /// <summary>Back to what Windows ships with, used when there is no backup.</summary>
     public abstract void Reset();
 }
 
-public sealed class RegOp(Scope scope, string path, string name, object on, object? def = null, RegistryValueKind? kind = null, string? ownedKey = null) : Op
+public sealed class RegOp(Scope scope, string path, string name, object on, object? def = null, RegistryValueKind? kind = null, string? ownedKey = null, object? better = null, bool noDefault = false) : Op
 {
+    // better: a value that goes further in the same direction, counted as on and never replaced
+    private bool Better => better != null && Reg.Same(Reg.Get(scope, path, name), better);
+    public override bool NoDefault => noDefault;
     private RegistryValueKind Kind => kind ?? (on is int ? RegistryValueKind.DWord : RegistryValueKind.String);
     public override string Key => scope + "|" + path + "|" + name;
     public override bool Admin => scope != Scope.User;
     public override bool PerUser => scope == Scope.UserAdmin;
-    public override bool IsOn => Reg.Same(Reg.Get(scope, path, name) ?? def, on);
+    public override bool IsOn => Better || Reg.Same(Reg.Get(scope, path, name) ?? def, on);
     public override string Snapshot() => Reg.Snapshot(scope, path, name);
-    public override void Apply() => Reg.Set(scope, path, name, on, Kind);
+    public override void Apply() { if (!Better) Reg.Set(scope, path, name, on, Kind); }
     public override void Restore(string snap)
     {
-        if (snap == "-" && ownedKey != null) Reg.DeleteTree(scope, ownedKey); else Reg.Restore(scope, path, name, snap);
+        Reg.Restore(scope, path, name, snap);
+        if (snap == "-" && ownedKey != null) Reg.Prune(scope, path, ownedKey);
     }
     public override void Reset()
     {
-        if (ownedKey != null) Reg.DeleteTree(scope, ownedKey);
+        if (noDefault) throw new InvalidOperationException("Ce réglage ne vient pas de Helium : il n'y touche pas.");
+        if (ownedKey != null) Restore("-");
         else if (def == null) Reg.Delete(scope, path, name);
         else Reg.Set(scope, path, name, def, Kind);
     }
+}
+
+/// <summary>One bit of a number kept as text (accessibility flags): switched off, the person's other choices stay.</summary>
+public sealed class FlagOffOp(string path, string name, int bit, int def) : Op
+{
+    private int Now => int.TryParse(Reg.Get(Scope.User, path, name) as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : def;
+    private void Put(int v) => Reg.Set(Scope.User, path, name, v.ToString(CultureInfo.InvariantCulture), RegistryValueKind.String);
+    public override string Key => Scope.User + "|" + path + "|" + name;
+    public override bool IsOn => (Now & bit) == 0;
+    public override string Snapshot() => Reg.Snapshot(Scope.User, path, name);
+    public override void Apply() => Put(Now & ~bit);
+    public override void Restore(string s) => Reg.Restore(Scope.User, path, name, s);
+    public override void Reset() => Put(Now | bit);
 }
 
 /// <summary>Start type of a service: 2 automatic, 3 manual, 4 disabled. In the snapshot, "d" means delayed start, then "r" running or "s" stopped.</summary>
@@ -66,7 +86,15 @@ public sealed class ServiceOp(string service, int on, int def) : Op
         var (start, delayed, run) = Parse(s); Config(start, delayed);
         if (Reg.TestRoot != null) return;
         var now = Native.ServiceRunning(service);
-        if (run && now == false) Sys.Run("sc.exe", $"start {service}", false); else if (!run && now == true) Sys.Run("sc.exe", $"stop {service}", false);
+        if (run && now == false)
+        {
+            try { Sys.Run("sc.exe", $"start {service}", true); }
+            catch (Exception e) when (e is InvalidOperationException or TimeoutException)
+            {
+                if (Native.ServiceRunning(service) != true) throw new InvalidOperationException($"Le service {service} est réactivé, mais Windows n'a pas pu le démarrer. Redémarre le PC, puis réessaie.");
+            }
+        }
+        else if (!run && now == true) Sys.Run("sc.exe", $"stop {service}", false);
     }
     /// <summary>Backups made before 0.4.1 do not say whether it was running: an automatic service then is.</summary>
     internal static (int start, bool delayed, bool run) Parse(string s) => (s[0] - '0', s.Contains('d'), s.EndsWith('r') || !s.EndsWith('s') && s[0] == '2');
@@ -140,10 +168,11 @@ public sealed class GpuMsiOp : Op
     public override bool Available => Gpus().Count > 0;
     public override bool IsOn => Gpus() is { Count: > 0 } g && g.All(p => Reg.GetInt(Scope.Machine, p, "MSISupported", 0) == 1);
     public override string Snapshot() => string.Join('\n', Gpus().Select(p => p + "=" + Reg.Snapshot(Scope.Machine, p, "MSISupported")));
+    public override string Merge(string earlier) => string.Join('\n', earlier.Split('\n', StringSplitOptions.RemoveEmptyEntries).Concat(Snapshot().Split('\n', StringSplitOptions.RemoveEmptyEntries)).DistinctBy(l => l[..l.LastIndexOf('=')], StringComparer.OrdinalIgnoreCase));
     public override void Apply() { foreach (var p in Gpus()) Reg.Set(Scope.Machine, p, "MSISupported", 1, RegistryValueKind.DWord); }
     public override void Restore(string s)
     {
-        foreach (var l in s.Split('\n', StringSplitOptions.RemoveEmptyEntries)) { var i = l.LastIndexOf('='); Reg.Restore(Scope.Machine, l[..i], "MSISupported", l[(i + 1)..]); }
+        foreach (var l in s.Split('\n', StringSplitOptions.RemoveEmptyEntries)) { var i = l.LastIndexOf('='); using (var k = Reg.Open(Scope.Machine, l[..i])) if (k == null) continue; Reg.Restore(Scope.Machine, l[..i], "MSISupported", l[(i + 1)..]); }
     }
     public override bool NoDefault => true; // the driver chooses, card by card
     public override void Reset() => throw new InvalidOperationException("Ce réglage vient du pilote, pas de Helium : il n'y touche pas.");
@@ -199,7 +228,8 @@ public static class Engine
     private static Scope Store(Tweak t) => t.Admin ? Scope.Machine : Scope.User;
     // HKLM is shared by every account of the PC: what belongs to one person is kept under their own name.
     private static string BackupPath(Tweak t) => Root + "\\" + t.Id + (t.PerUser ? "@" + (Reg.UserSid ?? System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value) : "");
-    private static bool Exists(Tweak t, string path) { using var k = Reg.Open(Store(t), path); return k != null; }
+    // "when" is written last. Without it Helium was cut off while saving, before it changed anything: that backup counts for nothing.
+    private static bool Exists(Tweak t, string path) => Reg.Get(Store(t), path, "when") != null;
     /// <summary>Where the backup is, null without one. Before 0.4.1 it had no owner: it is taken as ours only if the tweak is on for us.</summary>
     private static string? Find(Tweak t)
     {
@@ -211,20 +241,27 @@ public static class Engine
 
     public static void Apply(Tweak t, int variant = 0)
     {
-        var fresh = !HasBackup(t);
-        if (fresh)
+        var found = Find(t); var fresh = found == null; var path = found ?? BackupPath(t);
+        if (fresh) Reg.DeleteTree(Store(t), path);
+        using (var k = Reg.Create(Store(t), path))
         {
+            // an earlier backup is only completed, with what was not there at the time
             foreach (var op in t.AllOps.Where(o => o.Available))
-                Reg.Set(Store(t), BackupPath(t), op.Key, op.Snapshot(), RegistryValueKind.String);
-            Reg.Set(Store(t), BackupPath(t), "when", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), RegistryValueKind.String);
+            {
+                var had = k.GetValue(op.Key) as string; var snap = had == null ? op.Snapshot() : op.Merge(had);
+                if (snap != had) k.SetValue(op.Key, snap, RegistryValueKind.String);
+            }
+            if (fresh) k.SetValue("when", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), RegistryValueKind.String);
+            k.Flush(); // on disk before the change it protects
         }
         try { foreach (var op in t.Variants[variant].Ops.Where(o => o.Available)) op.Apply(); }
         catch { if (fresh) { try { Revert(t); } catch { } } throw; } // never leave half a tweak behind
     }
 
-    public static void Revert(Tweak t)
+    public static void Revert(Tweak t, bool saved = false)
     {
         var path = Find(t);
+        if (path == null && (saved || !t.IsOn)) return; // already undone, for instance from another session: Windows' defaults are not what was there
         using (var k = path == null ? null : Reg.Open(Store(t), path))
             foreach (var op in t.AllOps.Where(o => o.Available))
             {

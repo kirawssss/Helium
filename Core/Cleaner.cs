@@ -90,7 +90,10 @@ public static class Cleaner
         finally { if (was && Native.ServiceRunning("wuauserv") == false) Sys.Run("net.exe", "start wuauserv", false); }
     }
 
-    private static long Walk(string id, bool delete) => Targets(id).Sum(t => Folder(t.dir, t.age, t.pattern, delete));
+    private static long Walk(string id, bool delete) => Targets(id).Where(t => Direct(t.dir, t.dir.StartsWith(Win, StringComparison.OrdinalIgnoreCase) ? Win : Local)).Sum(t => Folder(t.dir, t.age, t.pattern, delete));
+
+    /// <summary>True when no folder between the root and this one is a link leading somewhere else.</summary>
+    internal static bool Direct(string dir, string root) => Native.RealPath(root) is { } r && string.Equals(Native.RealPath(dir), r + dir[root.Length..], StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Size of what matches, and its deletion when asked. Counts only what was really deleted.</summary>
     public static long Folder(string dir, TimeSpan age, string pattern, bool delete) => Folder(dir, age, pattern, delete, delete ? Native.RealPath(dir) : null);
@@ -110,7 +113,7 @@ public static class Cleaner
                 {
                     if (f.Attributes.HasFlag(FileAttributes.ReparsePoint) || age > TimeSpan.Zero && (f.LastWriteTimeUtc > limit || f.CreationTimeUtc > limit)) continue;
                     var n = f.Length;
-                    if (delete && !Native.DeleteAt(f.FullName, real + "\\" + f.Name)) continue;
+                    if (delete && !Native.DeleteAt(f.FullName, real + "\\" + f.Name, age > TimeSpan.Zero ? limit : null)) continue;
                     total += n;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

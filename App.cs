@@ -96,7 +96,7 @@ public sealed class App : Application
         var menu = _tray.ContextMenuStrip!;
         I("Optimiser", () => { OpenWindow(); Shell.Current!.Go(World.Optimize); });
         I("Personnaliser", () => { OpenWindow(); Shell.Current!.Go(World.Customize); });
-        I("Mesurer les FPS de cette session", async () => { try { await Elevated.Call("fpsstop"); } catch (Exception) { } });
+        I("Mesurer les FPS de cette session", async () => { try { await Elevated.Call("hello"); } catch (Exception) { } });
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         I("Quitter", Quit);
         _tray.BalloonTipClicked += (_, _) => OpenWindow();

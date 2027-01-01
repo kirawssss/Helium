@@ -190,7 +190,7 @@ internal sealed class Shell : Window
     {
         EndTrial(false);
         var t = Ui.Text("", 14); t.VerticalAlignment = VerticalAlignment.Center;
-        void Say() => t.Text = Ui.T($"Garder {Ui.T(name)} ? Retour dans {seconds} s.");
+        void Say() => t.Text = Ui.T($"Garder {name} ? Retour dans {seconds} s.");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => { if (--seconds <= 0) EndTrial(false); else Say(); };
         _trial = (timer, back); Say();

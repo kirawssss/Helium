@@ -12,6 +12,8 @@ namespace Helium.Pages;
 internal sealed class AllInPage : Page
 {
     private static AllInPage? _busy;
+    /// <summary>Closing the window in the middle must not stop it.</summary>
+    public static bool Running => _busy != null;
     /// <summary>The page at work if there is one: leaving it does not stop it, coming back shows where it is.</summary>
     public static AllInPage Open()
     {
@@ -82,17 +84,18 @@ internal sealed class AllInPage : Page
             var back = new Border { CornerRadius = new CornerRadius(4), Background = Ui.Res("Line") }; Grid.SetColumnSpan(back, 2);
             var bar = new Grid { Height = 8, Margin = new Thickness(0, 16, 0, 0), ColumnDefinitions = { left, right }, Children = { back, fill } };
             _zone.Children.Clear(); _zone.Children.Add(n); _zone.Children.Add(what); _zone.Children.Add(bar);
-            AllIn.Result r;
+            AllIn.Result r; var ids = new List<string>(); var before = Settings.Current.Batches.Take(9).ToList();
+            // noted as it goes: what was done can be undone as a whole even if Helium is stopped halfway
+            async Task Noted(Tweak t) { await apply(t); ids.Add(t.Id); Settings.Current.Batches = [new() { When = DateTime.UtcNow, Ids = ids.ToList() }, .. before]; Settings.Save(); }
             try
             {
-                r = await AllIn.Run(plan, apply, clean, (at, total, title) =>
+                r = await AllIn.Run(plan, Noted, clean, (at, total, title) =>
                 {
                     n.Text = Ui.T($"{at * 100 / total} %"); what.Text = Ui.T(title);
                     left.Width = new GridLength(at, GridUnitType.Star); right.Width = new GridLength(total - at, GridUnitType.Star);
                 });
             }
             catch { Offer(plan); throw; }
-            if (r.Done.Count > 0) { var s = Settings.Current; s.Batches = [new() { When = DateTime.UtcNow, Ids = r.Done.Select(t => t.Id).ToList() }, .. s.Batches.Take(9)]; Settings.Save(); }
             await Report(r);
         }
         finally { _busy = null; }

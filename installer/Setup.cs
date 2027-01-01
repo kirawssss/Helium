@@ -143,6 +143,7 @@ static class Setup
     public static void Uninstall(bool undo)
     {
         if (!CloseHelium()) throw new ApplicationException(T("Helium est ouvert. Quitte-le depuis la zone de notification (clic droit, Quitter), puis réessaie.", "Helium is open. Quit it from the notification area (right-click, Quit), then try again."));
+        if (undo && !File.Exists(Exe)) throw new ApplicationException(T("Helium.exe a disparu : sans lui, tes anciens réglages ne peuvent pas être remis. Réinstalle Helium puis réessaie, ou décoche la case pour le retirer sans rien remettre.", "Helium.exe is missing: without it, your previous settings cannot be put back. Reinstall Helium and try again, or clear the box to remove it without putting anything back."));
         if (Test == null && File.Exists(Exe))
         {
             ProcessStartInfo i = new ProcessStartInfo(Exe, "--uninstall" + (undo ? " undo" : ""));
@@ -294,8 +295,9 @@ static class Program
             Setup.Test = Path.GetFullPath(a[1]);
             if (a.Length > 2 && a[2] == "/update") { Application.Run(new SetupForm(false, true)); return 0; }
             if (a.Length > 3 && a[3] == "en") Setup.French = false;
-            if (a.Length > 2) { new SetupForm(remove, false).Shot(a[2]); return 0; }
-            try { if (remove) { Setup.Uninstall(false); Setup.RemoveSelf(); } else Setup.Install(true, delegate { }); return 0; }
+            bool undo = a.Length > 2 && a[2] == "undo";
+            if (a.Length > 2 && !undo) { new SetupForm(remove, false).Shot(a[2]); return 0; }
+            try { if (remove) { Setup.Uninstall(undo); Setup.RemoveSelf(); } else Setup.Install(true, delegate { }); return 0; }
             catch (Exception e) { File.WriteAllText(Path.Combine(Setup.Test, "erreur.txt"), e.ToString()); return 1; }
         }
         SetupForm f = new SetupForm(remove, !remove && a.Length == 1 && a[0] == "/update");

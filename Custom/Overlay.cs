@@ -89,7 +89,7 @@ public static class Overlays
         if (!need && _listening) Monitor.Updated -= OnSample;
         _listening = need;
         if (Monitor.Last is { } l) Paint(l);
-        if (!(s.GameOverlay is { Enabled: true } g && (g.Fps || g.Low)) && Elevated.Connected && Bench.State == Bench.Step.Idle) _ = Elevated.Call("fpsstop");
+        if (!(s.GameOverlay is { Enabled: true } g && (g.Fps || g.Low)) && Elevated.Connected && !Bench.Busy) _ = Elevated.Call("fpsstop");
     }
     public static void Close() { if (_listening) Monitor.Updated -= OnSample; _listening = false; _game?.Close(); _desk?.Close(); }
 

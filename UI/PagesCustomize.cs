@@ -23,7 +23,7 @@ internal sealed class ThemesPage : Page
             Ui.Btn("Importer…", () =>
             {
                 var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Thème Helium") + "|*.helium" };
-                if (d.ShowDialog() == true) { s.Themes.Add(Themes.Import(d.FileName)); Settings.Save(); Again(); }
+                if (d.ShowDialog() == true) { s.Themes = [.. s.Themes, Themes.Import(d.FileName)]; Settings.Save(); Again(); }
             }));
         if (Themes.HasOrigin) tools.Children.Add(Spaced(Ui.Btn("Revenir à mon Windows d'avant", () => { Shell.Current?.EndTrial(false); Themes.RestoreOrigin(); Again(); })));
         Add(tools, 20);
@@ -55,20 +55,20 @@ internal sealed class ThemesPage : Page
         foreach (var t in l)
         {
             var card = new StackPanel { Width = 200, Margin = new Thickness(0, 0, 16, 20) };
-            var b = new Button { Padding = new Thickness(0), Height = 122, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = Mini(t), ToolTip = Ui.T("Appliquer " + t.Name) };
-            System.Windows.Automation.AutomationProperties.SetName(b, Ui.T("Appliquer le thème " + t.Name));
+            var b = new Button { Padding = new Thickness(0), Height = 122, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = Mini(t), ToolTip = Ui.T("Appliquer " + Themes.Label(t)) };
+            System.Windows.Automation.AutomationProperties.SetName(b, Ui.T("Appliquer le thème " + Themes.Label(t)));
             b.Click += async (_, _) =>
             {
                 b.IsEnabled = false; Shell.Current?.EndTrial(false);
-                if (await Ui.Guard(() => { Themes.Apply(t, Settings.Current.ThemeWallpaper); return Task.CompletedTask; })) { Again(); Shell.Current?.Toast($"Thème {t.Name} appliqué."); }
+                if (await Ui.Guard(() => { Themes.Apply(t, Settings.Current.ThemeWallpaper); return Task.CompletedTask; })) { Again(); Shell.Current?.Toast($"Thème {Themes.Label(t)} appliqué."); }
                 b.IsEnabled = true;
             };
             card.Children.Add(b);
             var line = new DockPanel { Margin = new Thickness(3, 7, 0, 0) };
             var more = new Button { Style = (Style)Application.Current.Resources["Chrome"], Content = "\uE712", FontSize = 14, Width = 32, Height = 26, ToolTip = Ui.T("Essayer, modifier, exporter") };
-            System.Windows.Automation.AutomationProperties.SetName(more, Ui.T("Options de " + t.Name));
+            System.Windows.Automation.AutomationProperties.SetName(more, Ui.T("Options de " + Themes.Label(t)));
             more.Click += (_, _) => Menu(t, mine, more); DockPanel.SetDock(more, Dock.Right); line.Children.Add(more);
-            line.Children.Add(new TextBlock { Text = Ui.T(t.Name), FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new TextBlock { Text = Ui.T(Themes.Label(t)), FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             card.Children.Add(line); w.Children.Add(card);
         }
         return w;
@@ -82,11 +82,11 @@ internal sealed class ThemesPage : Page
             Shell.Current!.EndTrial(false);
             var wall = Settings.Current.ThemeWallpaper; var back = Themes.Remember(wall);
             try { Themes.Apply(t, wall); } catch { back(); throw; }
-            Shell.Current.Trial(t.Name, 15, back);
+            Shell.Current.Trial(Themes.Label(t), 15, back);
         });
         I(mine ? "Modifier" : "Modifier une copie", () => Edit(t, mine ? t : null));
         I("Exporter…", () => { var d = new Microsoft.Win32.SaveFileDialog { Filter = Ui.T("Thème Helium") + "|*.helium", FileName = t.Name + ".helium" }; if (d.ShowDialog() == true) { Themes.Export(t, d.FileName); Shell.Current?.Toast("Thème exporté."); } });
-        if (mine) I("Supprimer", () => { Settings.Current.Themes.Remove(t); Settings.Save(); Again(); });
+        if (mine) I("Supprimer", () => { Settings.Current.Themes = Settings.Current.Themes.Where(x => x != t).ToList(); Settings.Save(); Again(); });
         p.Child = new Border { Child = s, Background = Ui.Res("Pop"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(5), MinWidth = 170 };
         p.IsOpen = true;
     }
@@ -110,7 +110,7 @@ internal sealed class ThemesPage : Page
 
     private static async void Edit(Theme from, Theme? replace)
     {
-        var t = new Theme { Name = replace != null ? from.Name : from.Name == Ui.T("Mon thème") ? from.Name : Ui.T(from.Name) + (Lang.En ? " copy" : " bis"), Accent = from.Accent, DarkApps = from.DarkApps, DarkSystem = from.DarkSystem, Transparency = from.Transparency, AccentOnBar = from.AccentOnBar, AccentOnTitles = from.AccentOnTitles, Glow = [.. from.Glow] };
+        var t = new Theme { Name = replace != null ? from.Name : from.Name == Ui.T("Mon thème") ? from.Name : Ui.T(Themes.Label(from)) + (Lang.En ? " copy" : " bis"), Accent = from.Accent, DarkApps = from.DarkApps, DarkSystem = from.DarkSystem, Transparency = from.Transparency, AccentOnBar = from.AccentOnBar, AccentOnTitles = from.AccentOnTitles, Glow = [.. from.Glow] };
         var view = new ContentControl { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
         void P() => view.Content = Mini(t); P();
         var name = new TextBox { Text = t.Name, Width = 190, MaxLength = 40 }; name.TextChanged += (_, _) => t.Name = name.Text;
@@ -125,9 +125,9 @@ internal sealed class ThemesPage : Page
             S("Accent sur les barres de titre", t.AccentOnTitles, v => t.AccentOnTitles = v)) } };
         if (!await Shell.Current!.Ask(replace != null ? "Modifier le thème" : "Nouveau thème", p, "Enregistrer")) return;
         if (string.IsNullOrWhiteSpace(t.Name)) t.Name = Ui.T("Sans nom");
-        var l = Settings.Current.Themes; var i = replace == null ? -1 : l.IndexOf(replace);
+        var l = Settings.Current.Themes.ToList(); var i = replace == null ? -1 : l.IndexOf(replace);
         if (i >= 0) l[i] = t; else l.Add(t);
-        Settings.Save(); Again();
+        Settings.Current.Themes = l; Settings.Save(); Again();
     }
 }
 internal sealed class UIElementHost : WrapPanel;
@@ -177,7 +177,7 @@ internal sealed class ZonesPage : Page
             {
                 var r = new RadioButton { GroupName = "z" + n, IsChecked = l.Id == cur.Id, Style = Tile(), Margin = new Thickness(0, 0, 12, 12), Content = Draw(l, tall) };
                 System.Windows.Automation.AutomationProperties.SetName(r, Ui.T(l.Name));
-                r.Checked += (_, _) => { s.ZoneLayouts[sc.DeviceName] = l.Id; Settings.Save(); };
+                r.Checked += (_, _) => { s.ZoneLayouts = new(s.ZoneLayouts) { [sc.DeviceName] = l.Id }; Settings.Save(); };
                 wrap.Children.Add(r);
             }
             Add(wrap);
