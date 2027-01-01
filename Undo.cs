@@ -18,17 +18,21 @@ internal static class Undo
         {
             var bad = All();
             foreach (var i in Dns.Changed().ToList()) Try("DNS", () => Dns.Set(i, "restore"), bad);
+            Try("DNS", Dns.RestoreAbsent, bad);
             if (bad.Count > 0)
             {
                 try { File.WriteAllLines(Path.Combine(Path.GetTempPath(), "helium-annulation.txt"), bad); } catch (IOException) { }
                 return 10;
             }
-            Reg.DeleteTree(Scope.Machine, @"Software\Helium");
+            if (!Others()) Reg.DeleteTree(Scope.Machine, @"Software\Helium");
             Reg.DeleteTree(Scope.User, @"Software\Helium");
         }
         Reg.Delete(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Run", "Helium");
         return 0;
     }
+
+    /// <summary>Backups of other accounts of this PC: they are the only way for them to go back.</summary>
+    internal static bool Others() { using var k = Reg.Open(Scope.Machine, @"Software\Helium\Backup"); return k?.SubKeyCount > 0; }
 
     /// <summary>Undoes every tweak and every look. Returns what could not be undone.</summary>
     public static List<string> All()
@@ -36,6 +40,7 @@ internal static class Undo
         var bad = new List<string>();
         foreach (var w in new[] { World.Optimize, World.Customize })
             foreach (var c in Engine.History(w)) Try(c.Tweak.Title, () => { Engine.Revert(c.Tweak); if (Reg.TestRoot == null) c.Tweak.After?.Invoke(); }, bad);
+        if (Custom.Themes.HasModeOrigin) Try("Mode sombre", Custom.Themes.RestoreMode, bad);
         if (Custom.Themes.HasOrigin) Try("Thème", Custom.Themes.RestoreOrigin, bad);
         if (Custom.Cursors.HasOrigin) Try("Curseurs", Custom.Cursors.Restore, bad);
         if (Custom.Sounds.HasOrigin) Try("Sons", Custom.Sounds.Restore, bad);

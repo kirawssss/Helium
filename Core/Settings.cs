@@ -64,6 +64,9 @@ public sealed class Settings
     public string PlanToRestore { get; set; } = "";
     public List<string> CloseInGame { get; set; } = [];
     public bool Reopen { get; set; } = true;
+    /// <summary>Programs taken for games lately, and those the person said are not. Lists are replaced, never edited: the watcher has its own thread.</summary>
+    public List<string> GamesSeen { get; set; } = [];
+    public List<string> NotGames { get; set; } = [];
     public OverlayConfig GameOverlay { get; set; } = new();
     public OverlayConfig DeskOverlay { get; set; } = new() { Fps = false, Low = false, Corner = 1, Clock = true };
     public WindowStyle Windows { get; set; } = new();

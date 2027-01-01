@@ -34,6 +34,14 @@ public static class Background
 
     public static bool IsDark(TimeOnly now, TimeOnly light, TimeOnly dark) => light < dark ? now < light || now >= dark : now >= dark && now < light;
 
+    public static void SetSchedule(bool on)
+    {
+        if (on && !Themes.HasModeOrigin) Themes.SaveMode();
+        Settings.Current.DarkSchedule = on; Settings.Save();
+        Schedule(true);
+        if (!on) Themes.RestoreMode();
+    }
+
     /// <summary>Switches only when the period changes, so a manual change holds until the next one.</summary>
     public static void Schedule(bool force)
     {

@@ -55,6 +55,34 @@ internal static class Tests
             Engine.Revert(win); Is(!win.IsOn, "SwapEffect rendu");
             var align = Catalog.Find("bar.align")!; Engine.Apply(align, 0); Engine.Apply(align, 1); Engine.Revert(align); Is(Reg.Get(Scope.User, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarAl") == null, "deux choix puis retour à l'origine");
 
+            // graphics card interrupts already on thanks to the driver: shown, never switched off
+            var msi = Catalog.Find("exp.msi")!; const string msiKey = gpu + @"\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties";
+            Reg.Set(Scope.Machine, msiKey, "MSISupported", 1, RegistryValueKind.DWord); var bm = Dump();
+            bool no = false; try { Engine.Revert(msi); } catch (InvalidOperationException) { no = true; }
+            Is(msi.Locked && no && Dump() == bm, "carte graphique : réglage du pilote intouchable");
+            Reg.Delete(Scope.Machine, msiKey, "MSISupported"); Engine.Apply(msi); Is(!msi.Locked && msi.IsOn, "carte graphique : annulable si Helium l'a posé"); Engine.Revert(msi);
+            Is(Catalog.All.Count(t => t.AllOps.Any(o => o.NoDefault)) == 1, "un seul réglage sans valeur d'origine");
+
+            // two accounts on one PC: each keeps its own backup, and one made by 0.4.0 still works
+            var bing = Catalog.Find("priv.bing")!; var b1 = Dump(); var me = Reg.UserSid;
+            Reg.UserSid = "S-1-A"; Engine.Apply(bing); var oneDone = Dump();
+            Reg.UserSid = "S-1-B"; Reg.Delete(Scope.UserAdmin, @"Software\Policies\Microsoft\Windows\Explorer", "DisableSearchBoxSuggestions");
+            Is(!Engine.HasBackup(bing) && Engine.History(World.Optimize).All(x => x.Tweak != bing), "comptes : la sauvegarde d'un autre n'est pas la mienne");
+            Engine.Apply(bing); Engine.Revert(bing); Is(Undo.Others(), "comptes : celle de l'autre reste");
+            Reg.UserSid = "S-1-A"; Reg.Set(Scope.UserAdmin, @"Software\Policies\Microsoft\Windows\Explorer", "DisableSearchBoxSuggestions", 1, RegistryValueKind.DWord);
+            Is(Engine.HasBackup(bing), "comptes : la mienne est retrouvée"); Engine.Revert(bing); Is(!bing.IsOn && !Undo.Others(), "comptes : retour exact");
+            Engine.Apply(bing); const string bk = @"Software\Helium\Backup\priv.bing";
+            using (var from = Reg.Open(Scope.Machine, bk + "@S-1-A")) foreach (var v in from!.GetValueNames()) Reg.Set(Scope.Machine, bk, v, from.GetValue(v)!, RegistryValueKind.String);
+            Reg.DeleteTree(Scope.Machine, bk + "@S-1-A"); Is(Engine.HasBackup(bing), "sauvegarde de la 0.4.0 reconnue"); Engine.Revert(bing); Is(!bing.IsOn && !Undo.Others(), "sauvegarde de la 0.4.0 rendue");
+            Reg.UserSid = me;
+
+            Is(ServiceOp.Parse("2dr") == (2, true, true) && ServiceOp.Parse("2s") == (2, false, false) && ServiceOp.Parse("3r") == (3, false, true) && ServiceOp.Parse("2d") == (2, true, true) && ServiceOp.Parse("3") == (3, false, false), "état des services, anciennes sauvegardes comprises");
+            Is(Native.ServiceRunning("RpcSs") == true && Native.ServiceRunning("helium-inexistant") == null, "lecture de l'état d'un service");
+            Is(Dns.SameServers("1.1.1.1,1.0.0.1", ["1.1.1.1", "1.0.0.1"]) && Dns.SameServers("", []) && Dns.SameServers(null, []) && !Dns.SameServers("1.1.1.1", []) && Dns.SameServers("2606:4700:4700:0::1111", ["2606:4700:4700::1111"]), "comparaison des DNS");
+            const string gone = "{00000000-AAAA-BBBB-CCCC-000000000000}", tcp = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\" + gone;
+            Reg.Set(Scope.Machine, tcp, "NameServer", "1.1.1.1", RegistryValueKind.String); Reg.Set(Scope.Machine, @"Software\Helium\Dns", gone, "9.9.9.9|", RegistryValueKind.String);
+            Dns.RestoreAbsent(); Is(Reg.Get(Scope.Machine, tcp, "NameServer") as string == "9.9.9.9" && Reg.Get(Scope.Machine, @"Software\Helium\Dns", gone) == null, "DNS d'une carte débranchée");
+
             // kinds survive a snapshot
             foreach (var (val, kind) in new (object, RegistryValueKind)[] { (-5, RegistryValueKind.DWord), (1L << 40, RegistryValueKind.QWord), (new byte[] { 0, 255, 3 }, RegistryValueKind.Binary), (new[] { "a", "b" }, RegistryValueKind.MultiString), ("%SystemRoot%\\x:y", RegistryValueKind.ExpandString) })
             {
@@ -75,11 +103,17 @@ internal static class Tests
                 Is(Cleaner.Folder(Path.Combine(c, "t"), TimeSpan.FromDays(2), "*", true) == 5, "compte seulement ce qui est supprimé");
             }
             Is(!File.Exists(old) && File.Exists(young) && File.Exists(keep) && File.Exists(held), "nettoyage prudent");
+            string link = Path.Combine(c, "t", "lien", "doc.txt"), rt = Native.RealPath(Path.Combine(c, "t"))!;
+            Is(!Native.DeleteAt(link, rt + @"\lien\doc.txt") && File.Exists(keep), "dossier remplacé par un lien : rien n'est supprimé ailleurs");
+            File.SetAttributes(young, FileAttributes.ReadOnly); Is(Native.DeleteAt(young, rt + @"\new.tmp") && !File.Exists(young), "fichier en lecture seule supprimé");
             Throws(() => Cleaner.CleanMachine("temp"), "l'assistant refuse un dossier utilisateur");
             Throws(() => StartupApps.SetMachine(@"run\..\x", "a", true), "l'assistant refuse un type inconnu");
 
             Is(StartupApps.ExeOf("\"C:\\A B\\x.exe\" --min") == "C:\\A B\\x.exe" && StartupApps.ExeOf("C:\\A B\\x.exe /s") == "C:\\A B\\x.exe", "chemin des commandes de démarrage");
             Is(GameWatcher.LooksLikeGame(@"D:\SteamLibrary\steamapps\common\Jeu\jeu.exe", false) && !GameWatcher.LooksLikeGame(@"C:\x\chrome.exe", true) && GameWatcher.LooksLikeGame(@"C:\x\inconnu.exe", true) && !GameWatcher.LooksLikeGame(@"C:\x\bloc.exe", false), "détection de jeu");
+            Settings.Current.NotGames = [@"C:\x\Inconnu.exe"]; Is(!GameWatcher.LooksLikeGame(@"C:\x\inconnu.exe", true), "application exclue des jeux"); Settings.Current.NotGames = [];
+            var gs = new HashSet<uint>(); var dead = new HashSet<uint>(); (bool, bool) Tr(uint f) => GameWatcher.Track(gs, f, p => !dead.Contains(p));
+            Is(Tr(0) == (false, false) && Tr(1) == (true, false) && Tr(2) == (false, false) && Tr(0) == (false, false), "deux jeux : une seule session"); dead.Add(2); Is(Tr(1) == (false, false), "deux jeux : le premier continue"); dead.Add(1); Is(Tr(0) == (false, true), "deux jeux : fin avec le dernier");
 
             // frames: steady 100 fps with one 50 ms hitch
             var t0 = DateTime.UtcNow.ToFileTimeUtc() - 20_000_000; var frames = Enumerable.Range(0, 300).Select(i => t0 - 30_000_000 + i * 100_000L + (i > 150 ? 400_000 : 0)).ToList();
@@ -93,6 +127,11 @@ internal static class Tests
             var b0 = Dump(); Themes.Apply(Themes.Builtin[6], false); Is(Themes.Capture("x") is { Accent: "#B0543A", DarkApps: false }, "thème appliqué"); Themes.Apply(Themes.Builtin[0], false); Themes.RestoreOrigin(); Is(Dump() == b0, "apparence d'origine rendue");
             Is(Background.IsDark(new(23, 0), new(8, 0), new(19, 0)) && !Background.IsDark(new(12, 0), new(8, 0), new(19, 0)) && Background.IsDark(new(3, 0), new(8, 0), new(1, 0)) && !Background.IsDark(new(9, 0), new(8, 0), new(1, 0)), "horaires du mode sombre");
 
+            // evening schedule: the person's own mode comes back, alone or mixed with a theme in any order
+            b0 = Dump(); Background.SetSchedule(true); Is(Dump() != b0, "horaires actifs"); Background.SetSchedule(false); Is(Dump() == b0, "horaires coupés : mode d'origine rendu");
+            Background.SetSchedule(true); Themes.Apply(Themes.Builtin[6], false); Themes.SetDark(true, true); Background.SetSchedule(false); Is(Themes.Capture("x") is { DarkApps: false, DarkSystem: false }, "horaires puis thème : le thème reste"); Themes.RestoreOrigin(); Is(Dump() == b0, "horaires puis thème : origine rendue");
+            Themes.Apply(Themes.Builtin[0], false); Background.SetSchedule(true); Themes.RestoreOrigin(); Background.SetSchedule(false); Is(Dump() == b0, "thème puis horaires : origine rendue");
+
             // cursors and sounds
             var cd = Path.Combine(dir, "cur"); Directory.CreateDirectory(cd); foreach (var f in new[] { "Normal.cur", "UpArrow.cur", "Link.ani", "Text.cur", "Busy.ani" }) File.WriteAllText(Path.Combine(cd, f), "");
             var m = Cursors.Match(cd).Select(Path.GetFileName).ToArray(); Is(m[0] == "Normal.cur" && m[13] == "UpArrow.cur" && m[14] == "Link.ani" && m[5] == "Text.cur" && m[3] == "Busy.ani", "rôles des curseurs : " + string.Join(",", m));
@@ -102,7 +141,7 @@ internal static class Tests
             // one click: administrator work first, a refusal changes nothing, a failure does not stop the rest, and all of it comes back
             var rec = Catalog.All.Where(t => t is { World: World.Optimize, Recommended: true }).ToList();
             Is(rec.Count > 0 && rec.All(t => !t.Expert && t.Warning == null && !t.IsChoice), "tout optimiser : seulement des réglages sans risque");
-            Is(Cleaner.Items.Where(i => i.Default).All(i => i.Id is "temp" or "wtemp" or "wupdate" or "dumps"), "tout optimiser : ni corbeille, ni navigateurs, ni shaders");
+            Is(Cleaner.Items.Where(i => i.Default).All(i => i.Id is "temp" or "wtemp" or "dumps"), "tout optimiser : ni mises à jour, ni corbeille, ni navigateurs, ni shaders");
             b0 = Dump(); var order = new List<bool>(); var steps = new List<int>();
             var plan = new AllIn.Plan(rec, Cleaner.Items.Where(i => i.Default).ToList(), 1);
             System.Threading.Tasks.Task Put(Tweak t) { order.Add(t.Admin); if (t.Id == "priv.adid") throw new InvalidOperationException("raté"); Engine.Apply(t); return System.Threading.Tasks.Task.CompletedTask; }
@@ -118,7 +157,7 @@ internal static class Tests
             // leaving: everything comes back in one go, and only Helium's own keys disappear
             b0 = Dump();
             foreach (var t in Catalog.All) Engine.Apply(t, 0);
-            Themes.Apply(Themes.Builtin[1], false); Cursors.Apply("x", Cursors.Match(cd)); Sounds.Apply(".None");
+            Themes.Apply(Themes.Builtin[1], false); Cursors.Apply("x", Cursors.Match(cd)); Sounds.Apply(".None"); Background.SetSchedule(true);
             Is(Undo.All().Count == 0 && Dump() == b0, "tout annuler avant de désinstaller");
 
             // zones: equal gaps, inside the screen

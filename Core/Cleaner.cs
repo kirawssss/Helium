@@ -19,7 +19,7 @@ public static class Cleaner
     [
         new("temp", "Fichiers temporaires", "Laissés par les applications, vieux de plus de deux jours.", true),
         new("wtemp", "Fichiers temporaires de Windows", "Vieux de plus de deux jours.", true, true),
-        new("wupdate", "Mises à jour déjà installées", "Fichiers téléchargés par Windows Update. Il reprendra ceux dont il a encore besoin.", true, true),
+        new("wupdate", "Téléchargements de Windows Update", "Il reprendra ceux qu'il n'a pas encore installés. Utile surtout quand une mise à jour reste bloquée.", false, true),
         new("dumps", "Rapports de plantage", "Utiles seulement pour enquêter sur un crash.", true),
         new("browsers", "Cache des navigateurs", "Chrome, Edge, Brave et Firefox. Tes mots de passe, onglets et sessions restent.", false),
         new("thumbs", "Miniatures de l'Explorateur", "Recréées à l'ouverture des dossiers.", false),
@@ -80,15 +80,24 @@ public static class Cleaner
     {
         CheckMachine(id);
         if (id != "wupdate") return Walk(id, true);
-        Sys.Run("net.exe", "stop wuauserv /y", false);
-        try { return Walk(id, true); } finally { Sys.Run("net.exe", "start wuauserv", false); }
+        var was = Native.ServiceRunning("wuauserv") == true;
+        if (was) Sys.Run("net.exe", "stop wuauserv /y", false);
+        try
+        {
+            if (Native.ServiceRunning("wuauserv") != false) throw new InvalidOperationException("Windows Update travaille en ce moment. Réessaie plus tard.");
+            return Walk(id, true);
+        }
+        finally { if (was && Native.ServiceRunning("wuauserv") == false) Sys.Run("net.exe", "start wuauserv", false); }
     }
 
     private static long Walk(string id, bool delete) => Targets(id).Sum(t => Folder(t.dir, t.age, t.pattern, delete));
 
     /// <summary>Size of what matches, and its deletion when asked. Counts only what was really deleted.</summary>
-    public static long Folder(string dir, TimeSpan age, string pattern, bool delete)
+    public static long Folder(string dir, TimeSpan age, string pattern, bool delete) => Folder(dir, age, pattern, delete, delete ? Native.RealPath(dir) : null);
+
+    private static long Folder(string dir, TimeSpan age, string pattern, bool delete, string? real)
     {
+        if (delete && real == null) return 0;
         var root = new DirectoryInfo(dir);
         if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return 0;
         long total = 0;
@@ -101,7 +110,7 @@ public static class Cleaner
                 {
                     if (f.Attributes.HasFlag(FileAttributes.ReparsePoint) || age > TimeSpan.Zero && (f.LastWriteTimeUtc > limit || f.CreationTimeUtc > limit)) continue;
                     var n = f.Length;
-                    if (delete) { if (f.IsReadOnly) f.IsReadOnly = false; f.Delete(); }
+                    if (delete && !Native.DeleteAt(f.FullName, real + "\\" + f.Name)) continue;
                     total += n;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -110,8 +119,8 @@ public static class Cleaner
                 foreach (var d in root.EnumerateDirectories())
                 {
                     if (d.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                    total += Folder(d.FullName, age, pattern, delete);
-                    if (delete && (age == TimeSpan.Zero || d.CreationTimeUtc < limit)) try { d.Delete(false); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    total += Folder(d.FullName, age, pattern, delete, real + "\\" + d.Name);
+                    if (delete && (age == TimeSpan.Zero || d.CreationTimeUtc < limit)) Native.DeleteAt(d.FullName, real + "\\" + d.Name); // refused by Windows when not empty
                 }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

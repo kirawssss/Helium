@@ -45,6 +45,8 @@ public static class Themes
     {
         if (HasOrigin) return;
         foreach (var (p, n) in Touched()) Reg.Set(Scope.User, Origin, p + "|" + n, Reg.Snapshot(Scope.User, p, n), RegistryValueKind.String);
+        // under the evening schedule, the mode in force is not the person's own
+        foreach (var n in Modes) if (Reg.Get(Scope.User, ModeOrigin, n) is string own) Reg.Set(Scope.User, Origin, Pers + "|" + n, own, RegistryValueKind.String);
         foreach (var (mon, file) in Wallpaper.Get()) Reg.Set(Scope.User, Origin, "wallpaper|" + mon, file, RegistryValueKind.String);
     }
 
@@ -59,6 +61,20 @@ public static class Themes
                 foreach (var v in k.GetValueNames().Where(x => x.StartsWith("wallpaper|"))) if (k.GetValue(v) is string f && File.Exists(f)) Wallpaper.Set(v["wallpaper|".Length..], f);
         }
         Reg.DeleteTree(Scope.User, Origin);
+        if (HasModeOrigin) SaveMode();
+        Refresh();
+    }
+
+    private const string ModeOrigin = @"Software\Helium\Origin\Mode";
+    private static readonly string[] Modes = ["AppsUseLightTheme", "SystemUsesLightTheme"];
+    public static bool HasModeOrigin { get { using var k = Reg.Open(Scope.User, ModeOrigin); return k != null; } }
+    /// <summary>Light or dark as it is now, to come back to when the evening schedule is switched off.</summary>
+    public static void SaveMode() { foreach (var n in Modes) Reg.Set(Scope.User, ModeOrigin, n, Reg.Snapshot(Scope.User, Pers, n), RegistryValueKind.String); }
+    public static void RestoreMode()
+    {
+        if (!HasModeOrigin) return;
+        foreach (var n in Modes) if (Reg.Get(Scope.User, ModeOrigin, n) is string s) Reg.Restore(Scope.User, Pers, n, s);
+        Reg.DeleteTree(Scope.User, ModeOrigin);
         Refresh();
     }
 
@@ -68,6 +84,7 @@ public static class Themes
         void D(string p, string n, int v) => Reg.Set(Scope.User, p, n, v, RegistryValueKind.DWord);
         var c = Hue.Parse(t.Accent);
         SetDark(t.DarkApps, t.DarkSystem);
+        if (HasModeOrigin) SaveMode(); // a theme picked meanwhile is the new choice
         D(Pers, "EnableTransparency", t.Transparency ? 1 : 0);
         D(Pers, "ColorPrevalence", t.AccentOnBar ? 1 : 0);
         D(Dwm, "ColorPrevalence", t.AccentOnTitles ? 1 : 0);

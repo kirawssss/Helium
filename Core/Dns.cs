@@ -46,6 +46,21 @@ public static class Dns
         foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) if (n.Supports(NetworkInterfaceComponent.IPv4) && HasBackup(n)) yield return Index(n);
     }
 
+    /// <summary>Cards unplugged or removed since: Windows reads these values when they come back.</summary>
+    internal static void RestoreAbsent()
+    {
+        using var k = Reg.Open(Scope.Machine, Backup);
+        var here = NetworkInterface.GetAllNetworkInterfaces().Select(n => n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in k?.GetValueNames() ?? [])
+        {
+            if (here.Contains(id)) continue;
+            var parts = ((k!.GetValue(id) as string) ?? "|").Split('|');
+            Direct(V4Key(id), parts[0]); Direct(V6Key(id), parts[1]);
+            Reg.Delete(Scope.Machine, Backup, id);
+        }
+    }
+    private static void Direct(string path, string servers) { using (var k = Reg.Open(Scope.Machine, path)) if (k == null) return; Reg.Set(Scope.Machine, path, "NameServer", servers, RegistryValueKind.String); }
+
     /// <summary>Median answer time in milliseconds over five questions, null when the server does not answer.</summary>
     public static async Task<double?> Measure(string server)
     {
@@ -96,8 +111,20 @@ public static class Dns
         }
         Put("ipv4", index, v4, true);
         Put("ipv6", index, v6, nic.Supports(NetworkInterfaceComponent.IPv6) && id != "restore");
-        if (id == "restore") Reg.Delete(Scope.Machine, Backup, nic.Id);
+        if (id == "restore")
+        {
+            // the backup goes away only once both families are seen to be back
+            Check(V4Key(nic.Id), v4);
+            if (nic.Supports(NetworkInterfaceComponent.IPv6)) Check(V6Key(nic.Id), v6); else Direct(V6Key(nic.Id), string.Join(',', v6));
+            Reg.Delete(Scope.Machine, Backup, nic.Id);
+        }
         Sys.Run("ipconfig.exe", "/flushdns", false);
+    }
+    internal static bool SameServers(string? now, string[] want) => Addresses(now ?? "").Select(IPAddress.Parse).SequenceEqual(want.Select(IPAddress.Parse));
+    private static void Check(string path, string[] want)
+    {
+        for (int i = 0; i < 10; i++) { if (SameServers(Reg.Get(Scope.Machine, path, "NameServer") as string, want)) return; System.Threading.Thread.Sleep(200); }
+        throw new InvalidOperationException("Le DNS d'origine n'est pas entièrement revenu. Sa sauvegarde est gardée : réessaie.");
     }
     private static string[] Addresses(string s) => s.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Where(x => IPAddress.TryParse(x, out _)).ToArray();
     private static void Put(string family, int index, string[] a, bool must)

@@ -31,6 +31,7 @@ internal abstract class Page : StackPanel
         if (t.Restart == Restart.Reboot) chips.Add(Ui.Chip("Redémarrage"));
         if (t.Restart == Restart.SignOut) chips.Add(Ui.Chip("Nouvelle session"));
         if (t.Admin && !Elevated.Connected) chips.Add(Ui.Chip("Administrateur"));
+        if (t.Locked) return Ui.Row(t.Title, t.Text + " C'est déjà le cas ici, sans Helium : il n'y touche pas.", null, [Ui.Chip("Déjà actif", true)]);
         Control c;
         if (t.IsChoice) c = Ui.Choice(t.Variants.Select(v => v.Label), t.Current, async i => { await Do.Apply(t, i); Shell.Current?.Need(t.Restart); });
         else c = Ui.Switch(t.IsOn, async on =>
@@ -291,6 +292,16 @@ internal sealed class GamePage : Page
             host.Children.Add(Ui.List(rows));
         }
         Fill();
+
+        Add(Ui.Head("Reconnus comme des jeux"));
+        var seen = s.GamesSeen.Where(File.Exists).ToList();
+        Add(Ui.List(seen.Count == 0
+            ? [Ui.Row("Rien pour l'instant", "Chaque jeu apparaît ici après son premier lancement. Si une autre application s'y glisse, tu pourras l'exclure.")]
+            : seen.Select(x => (UIElement)Ui.Row(Path.GetFileNameWithoutExtension(x), x, Ui.Switch(!s.NotGames.Contains(x, StringComparer.OrdinalIgnoreCase), on =>
+            {
+                s.NotGames = on ? s.NotGames.Where(y => !y.Equals(x, StringComparison.OrdinalIgnoreCase)).ToList() : [.. s.NotGames, x]; Settings.Save();
+            })))));
+        Add(Ui.Text("Éteins ce qui n'est pas un jeu : la session et l'overlay l'ignoreront.", 13, "Soft", 10));
     }
 }
 

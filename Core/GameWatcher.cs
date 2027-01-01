@@ -44,7 +44,7 @@ public static class GameWatcher
 
     private static Timer? _t;
     private static int _busy;
-    private static uint _gamePid;
+    private static readonly HashSet<uint> Games = [];
     private static readonly List<string> Closed = [];
 
     /// <summary>Process of the game in front right now, 0 when there is none.</summary>
@@ -63,8 +63,24 @@ public static class GameWatcher
     public static bool LooksLikeGame(string path, bool fullscreen)
     {
         var name = Path.GetFileNameWithoutExtension(path);
-        if (NotGames.Contains(name, StringComparer.OrdinalIgnoreCase)) return false;
+        if (NotGames.Contains(name, StringComparer.OrdinalIgnoreCase) || Ignored(path)) return false;
         return fullscreen || Folders.Any(f => path.Contains(f, StringComparison.OrdinalIgnoreCase));
+    }
+    private static bool Ignored(string? path) => path != null && Settings.Current.NotGames.Contains(path, StringComparer.OrdinalIgnoreCase);
+    /// <summary>The session lasts from the first game to the last one, whichever is in front.</summary>
+    internal static (bool begin, bool end) Track(HashSet<uint> games, uint front, Func<uint, bool> alive)
+    {
+        var had = games.Count > 0;
+        if (front != 0) games.Add(front);
+        games.RemoveWhere(p => p != front && !alive(p));
+        return (!had && games.Count > 0, had && games.Count == 0);
+    }
+    private static void Remember(string path)
+    {
+        var s = Settings.Current;
+        if (s.GamesSeen.Contains(path, StringComparer.OrdinalIgnoreCase)) return;
+        // the excluded ones stay listed, or there would be no way to allow them again
+        s.GamesSeen = [path, .. s.GamesSeen.Where((x, i) => i < 11 || Ignored(x))]; Settings.Save();
     }
     private static bool Fullscreen(IntPtr h)
     {
@@ -81,12 +97,10 @@ public static class GameWatcher
         var game = path != null && LooksLikeGame(path, Fullscreen(h));
         var before = (ForegroundGame, Playing);
         ForegroundGame = game ? pid : 0; ForegroundWindow = game ? h : IntPtr.Zero;
-        if (game && pid != _gamePid)
-        {
-            _gamePid = pid; Playing = Path.GetFileNameWithoutExtension(path);
-            if (Settings.Current.GameMode) BeginSession();
-        }
-        else if (_gamePid != 0 && !Alive(_gamePid)) { _gamePid = 0; Playing = null; EndSession(); }
+        if (game) { Playing = Path.GetFileNameWithoutExtension(path); Remember(path!); }
+        var (begin, end) = Track(Games, ForegroundGame, p => Alive(p) && !Ignored(Native.ProcessPath(p)));
+        if (begin && Settings.Current.GameMode) BeginSession();
+        if (end) { Playing = null; EndSession(); }
         if (before != (ForegroundGame, Playing)) Changed?.Invoke();
     }
     private static bool Alive(uint pid) { try { using var p = Process.GetProcessById((int)pid); return true; } catch (ArgumentException) { return false; } }

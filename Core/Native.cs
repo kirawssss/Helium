@@ -60,6 +60,44 @@ internal static class Native
     [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint pid);
     [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sec, uint create, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle h, char[] buf, uint len, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, int cls, ref uint info, uint size);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr OpenSCManagerW(string? machine, string? db, uint access);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr OpenServiceW(IntPtr scm, string name, uint access);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool QueryServiceStatus(IntPtr svc, [Out] uint[] status);
+    [DllImport("advapi32.dll")] private static extern bool CloseServiceHandle(IntPtr h);
+
+    /// <summary>Anything but fully stopped counts as running. Null when the service cannot be read.</summary>
+    public static bool? ServiceRunning(string name)
+    {
+        var m = OpenSCManagerW(null, null, 1); if (m == IntPtr.Zero) return null;
+        try
+        {
+            var s = OpenServiceW(m, name, 4); if (s == IntPtr.Zero) return null;
+            try { var st = new uint[7]; return QueryServiceStatus(s, st) ? st[1] != 1 : null; } finally { CloseServiceHandle(s); }
+        }
+        finally { CloseServiceHandle(m); }
+    }
+
+    /// <summary>Where an open file or folder really is, once every link on the way is resolved.</summary>
+    private static string? RealPath(Microsoft.Win32.SafeHandles.SafeFileHandle h)
+    {
+        var b = new char[1024]; var n = GetFinalPathNameByHandleW(h, b, (uint)b.Length, 0);
+        if (n > b.Length) { b = new char[n]; n = GetFinalPathNameByHandleW(h, b, n, 0); }
+        return n == 0 || n > b.Length ? null : new string(b, 0, (int)n);
+    }
+    public static string? RealPath(string dir) { using var h = CreateFileW(dir, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero); return h.IsInvalid ? null : RealPath(h); }
+
+    /// <summary>Deletes through the handle that was checked: a folder swapped for a link in the meantime cannot send the deletion elsewhere.</summary>
+    public static bool DeleteAt(string path, string expected)
+    {
+        using var h = CreateFileW(path, 0x10080, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero); // DELETE, the link itself rather than its target
+        if (h.IsInvalid || !string.Equals(RealPath(h), expected, StringComparison.OrdinalIgnoreCase)) return false;
+        uint f = 0x11; // delete, even when read-only
+        if (SetFileInformationByHandle(h, 21, ref f, 4)) return true;
+        f = 1; return SetFileInformationByHandle(h, 4, ref f, 1);
+    }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, uint f, StringBuilder sb, ref int n);
     [DllImport("advapi32.dll", SetLastError = true)] public static extern bool OpenProcessToken(IntPtr h, uint access, out IntPtr token);
     [DllImport("powrprof.dll")] public static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr guid);

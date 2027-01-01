@@ -58,6 +58,8 @@ static class Setup
         string list = Path.Combine(Dir, ListName);
         HashSet<string> old = new HashSet<string>(File.Exists(list) ? File.ReadAllLines(list).Where(Safe) : new string[0], StringComparer.OrdinalIgnoreCase);
         List<string> names = new List<string>();
+        // une installation coupee net a pu laisser une ancienne version de cote : elle revient d'abord
+        foreach (string n in old) { string p = Path.Combine(Dir, n); if (File.Exists(p + Aside)) { if (File.Exists(p)) TryDelete(p + Aside); else File.Move(p + Aside, p); } }
         using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.zip"))
         using (ZipArchive zip = new ZipArchive(s))
         {
@@ -79,11 +81,7 @@ static class Setup
             catch { foreach (string n in names) File.Delete(Path.Combine(Dir, n + ".nouveau")); throw; }
         }
         File.WriteAllLines(list, old.Union(names)); // couvre aussi une coupure au milieu du remplacement
-        foreach (string n in names)
-        {
-            string dst = Path.Combine(Dir, n);
-            File.Delete(dst); File.Move(dst + ".nouveau", dst);
-        }
+        Replace(names);
         foreach (string n in old.Except(names, StringComparer.OrdinalIgnoreCase)) File.Delete(Path.Combine(Dir, n));
         File.WriteAllLines(list, names);
 
@@ -107,6 +105,27 @@ static class Setup
     {
         if (Test != null) { Process.Start(Exe, "--tray"); return; }
         Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + Exe + "\"") { UseShellExecute = false });
+    }
+    const string Aside = ".ancien";
+    static void TryDelete(string p) { try { File.Delete(p); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    /// Seulement des renommages : tout passe, ou l'ancienne version revient entiere.
+    static void Replace(List<string> names)
+    {
+        List<string> moved = new List<string>(), placed = new List<string>();
+        try
+        {
+            foreach (string n in names) { string p = Path.Combine(Dir, n); if (File.Exists(p)) { TryDelete(p + Aside); File.Move(p, p + Aside); moved.Add(p); } }
+            foreach (string n in names) { string p = Path.Combine(Dir, n); File.Move(p + ".nouveau", p); placed.Add(p); }
+        }
+        catch (Exception e)
+        {
+            foreach (string p in placed) TryDelete(p);
+            foreach (string p in moved) File.Move(p + Aside, p);
+            foreach (string n in names) TryDelete(Path.Combine(Dir, n + ".nouveau"));
+            if (e is IOException || e is UnauthorizedAccessException) throw new ApplicationException("Un fichier de Helium est utilisé par un autre programme. L'ancienne version est restée en place, réessaie dans un instant.");
+            throw;
+        }
+        foreach (string p in moved) TryDelete(p + Aside);
     }
     public static bool HasDesktop { get { return File.Exists(Desktop); } }
     static bool Safe(string n) { return n.Length > 0 && n == Path.GetFileName(n) && n != "." && n != ".."; }
@@ -134,7 +153,7 @@ static class Setup
         string list = Path.Combine(Dir, ListName), self = Path.GetFileName(Application.ExecutablePath);
         // seulement les fichiers poses par l'installeur : tout autre fichier du dossier reste
         if (File.Exists(list))
-            foreach (string n in File.ReadAllLines(list).Where(Safe)) if (!n.Equals(self, StringComparison.OrdinalIgnoreCase)) File.Delete(Path.Combine(Dir, n));
+            foreach (string n in File.ReadAllLines(list).Where(Safe)) { TryDelete(Path.Combine(Dir, n + Aside)); if (!n.Equals(self, StringComparison.OrdinalIgnoreCase)) File.Delete(Path.Combine(Dir, n)); }
         File.Delete(list); File.Delete(Menu); File.Delete(Desktop);
         using (RegistryKey r = Root) r.DeleteSubKeyTree(UninstallKey, false);
     }

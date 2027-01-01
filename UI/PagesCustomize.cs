@@ -37,7 +37,7 @@ internal sealed class ThemesPage : Page
         hours = Ui.Row("Horaires", "Clair à partir de, puis sombre à partir de.", Ui.Across(from, to)); hours.IsEnabled = s.DarkSchedule;
         Add(Ui.List(
             Ui.Row("Poser aussi un fond assorti", "Un fond généré aux couleurs du thème, sur chaque écran. Laisse éteint si une autre application gère ton fond.", Ui.Switch(s.ThemeWallpaper, v => { s.ThemeWallpaper = v; Settings.Save(); })),
-            Ui.Row("Sombre le soir, clair la journée", "Helium doit rester ouvert.", Ui.Switch(s.DarkSchedule, v => { s.DarkSchedule = v; Settings.Save(); hours.IsEnabled = v; Custom.Background.Schedule(true); })),
+            Ui.Row("Sombre le soir, clair la journée", "Helium doit rester ouvert.", Ui.Switch(s.DarkSchedule, v => { hours.IsEnabled = v; Custom.Background.SetSchedule(v); })),
             hours));
     }
     private static Button Spaced(Button b) { b.Margin = new Thickness(9, 0, 0, 0); return b; }

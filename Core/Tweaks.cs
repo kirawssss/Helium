@@ -18,6 +18,10 @@ public abstract class Op
     public virtual bool Admin => false;
     /// <summary>False when this PC has nothing to change here (service absent, no such device).</summary>
     public virtual bool Available => true;
+    /// <summary>The value belongs to one account, although only an administrator may write it.</summary>
+    public virtual bool PerUser => false;
+    /// <summary>True when nobody can tell what the value was before: without a backup there is nothing safe to go back to.</summary>
+    public virtual bool NoDefault => false;
     public abstract bool IsOn { get; }
     public abstract string Snapshot();
     public abstract void Apply();
@@ -31,6 +35,7 @@ public sealed class RegOp(Scope scope, string path, string name, object on, obje
     private RegistryValueKind Kind => kind ?? (on is int ? RegistryValueKind.DWord : RegistryValueKind.String);
     public override string Key => scope + "|" + path + "|" + name;
     public override bool Admin => scope != Scope.User;
+    public override bool PerUser => scope == Scope.UserAdmin;
     public override bool IsOn => Reg.Same(Reg.Get(scope, path, name) ?? def, on);
     public override string Snapshot() => Reg.Snapshot(scope, path, name);
     public override void Apply() => Reg.Set(scope, path, name, on, Kind);
@@ -46,7 +51,7 @@ public sealed class RegOp(Scope scope, string path, string name, object on, obje
     }
 }
 
-/// <summary>Start type of a service: 2 automatic, 3 manual, 4 disabled. A "d" suffix in the snapshot means delayed start.</summary>
+/// <summary>Start type of a service: 2 automatic, 3 manual, 4 disabled. In the snapshot, "d" means delayed start, then "r" running or "s" stopped.</summary>
 public sealed class ServiceOp(string service, int on, int def) : Op
 {
     private string Path => @"SYSTEM\CurrentControlSet\Services\" + service;
@@ -54,9 +59,17 @@ public sealed class ServiceOp(string service, int on, int def) : Op
     public override bool Admin => true;
     public override bool Available => Reg.Get(Scope.Machine, Path, "Start") is int;
     public override bool IsOn => Reg.GetInt(Scope.Machine, Path, "Start", def) >= on;
-    public override string Snapshot() => Reg.GetInt(Scope.Machine, Path, "Start", def) + (Reg.GetInt(Scope.Machine, Path, "DelayedAutostart", 0) == 1 ? "d" : "");
+    public override string Snapshot() => Reg.GetInt(Scope.Machine, Path, "Start", def) + (Reg.GetInt(Scope.Machine, Path, "DelayedAutostart", 0) == 1 ? "d" : "") + (Reg.TestRoot != null ? "" : Native.ServiceRunning(service) switch { true => "r", false => "s", _ => "" });
     public override void Apply() { Config(on, false); if (on == 4 && Reg.TestRoot == null) Sys.Run("sc.exe", $"stop {service}", false); }
-    public override void Restore(string s) { Config(int.Parse(s.TrimEnd('d')), s.EndsWith('d')); if (s.StartsWith('2') && Reg.TestRoot == null) Sys.Run("sc.exe", $"start {service}", false); }
+    public override void Restore(string s)
+    {
+        var (start, delayed, run) = Parse(s); Config(start, delayed);
+        if (Reg.TestRoot != null) return;
+        var now = Native.ServiceRunning(service);
+        if (run && now == false) Sys.Run("sc.exe", $"start {service}", false); else if (!run && now == true) Sys.Run("sc.exe", $"stop {service}", false);
+    }
+    /// <summary>Backups made before 0.4.1 do not say whether it was running: an automatic service then is.</summary>
+    internal static (int start, bool delayed, bool run) Parse(string s) => (s[0] - '0', s.Contains('d'), s.EndsWith('r') || !s.EndsWith('s') && s[0] == '2');
     public override void Reset() => Restore(def.ToString());
     private void Config(int start, bool delayed)
     {
@@ -132,7 +145,8 @@ public sealed class GpuMsiOp : Op
     {
         foreach (var l in s.Split('\n', StringSplitOptions.RemoveEmptyEntries)) { var i = l.LastIndexOf('='); Reg.Restore(Scope.Machine, l[..i], "MSISupported", l[(i + 1)..]); }
     }
-    public override void Reset() { foreach (var p in Gpus()) Reg.Set(Scope.Machine, p, "MSISupported", 0, RegistryValueKind.DWord); }
+    public override bool NoDefault => true; // the driver chooses, card by card
+    public override void Reset() => throw new InvalidOperationException("Ce réglage vient du pilote, pas de Helium : il n'y touche pas.");
 }
 
 public sealed record Variant(string Label, Op[] Ops);
@@ -170,6 +184,9 @@ public sealed class Tweak
         }
     }
     public bool IsOn => Current >= 0;
+    public bool PerUser => AllOps.Any(o => o.PerUser);
+    /// <summary>Already on before Helium, and nothing known to go back to: shown, never switched off.</summary>
+    public bool Locked => AllOps.Any(o => o.NoDefault) && IsOn && !Engine.HasBackup(this);
 }
 
 public sealed record Change(Tweak Tweak, DateTime When);
@@ -180,9 +197,17 @@ public static class Engine
     private const string Root = @"Software\Helium\Backup";
     // Backups of administrator tweaks live in HKLM, where an ordinary program cannot forge the values restored with full rights.
     private static Scope Store(Tweak t) => t.Admin ? Scope.Machine : Scope.User;
-    private static string BackupPath(Tweak t) => Root + "\\" + t.Id;
+    // HKLM is shared by every account of the PC: what belongs to one person is kept under their own name.
+    private static string BackupPath(Tweak t) => Root + "\\" + t.Id + (t.PerUser ? "@" + (Reg.UserSid ?? System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value) : "");
+    private static bool Exists(Tweak t, string path) { using var k = Reg.Open(Store(t), path); return k != null; }
+    /// <summary>Where the backup is, null without one. Before 0.4.1 it had no owner: it is taken as ours only if the tweak is on for us.</summary>
+    private static string? Find(Tweak t)
+    {
+        if (BackupPath(t) is var own && Exists(t, own)) return own;
+        return t.PerUser && Exists(t, Root + "\\" + t.Id) && t.IsOn ? Root + "\\" + t.Id : null;
+    }
 
-    public static bool HasBackup(Tweak t) { using var k = Reg.Open(Store(t), BackupPath(t)); return k != null; }
+    public static bool HasBackup(Tweak t) => Find(t) != null;
 
     public static void Apply(Tweak t, int variant = 0)
     {
@@ -199,12 +224,13 @@ public static class Engine
 
     public static void Revert(Tweak t)
     {
-        using (var k = Reg.Open(Store(t), BackupPath(t)))
+        var path = Find(t);
+        using (var k = path == null ? null : Reg.Open(Store(t), path))
             foreach (var op in t.AllOps.Where(o => o.Available))
             {
                 if (k?.GetValue(op.Key) is string s) op.Restore(s); else op.Reset();
             }
-        Reg.DeleteTree(Store(t), BackupPath(t));
+        if (path != null) Reg.DeleteTree(Store(t), path);
     }
 
     public static List<Change> History(World w)
@@ -212,7 +238,8 @@ public static class Engine
         var res = new List<Change>();
         foreach (var t in Catalog.All.Where(t => t.World == w))
         {
-            using var k = Reg.Open(Store(t), BackupPath(t));
+            if (Find(t) is not { } path) continue;
+            using var k = Reg.Open(Store(t), path);
             if (k?.GetValue("when") is string s && DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var d)) res.Add(new(t, d.ToLocalTime()));
         }
         return res.OrderByDescending(c => c.When).ToList();
