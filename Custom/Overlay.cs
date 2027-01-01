@@ -29,7 +29,7 @@ public sealed class Readout : Border
             if (!on) return;
             var g = new Grid { Margin = c.Column ? new Thickness(0, 1, 0, 1) : new Thickness(_p.Children.Count == 0 ? 0 : 16, 0, 0, 0), MinWidth = c.Column ? 104 : 0 };
             g.ColumnDefinitions.Add(new() { Width = GridLength.Auto }); g.ColumnDefinitions.Add(new());
-            g.Children.Add(new TextBlock { Text = label, FontFamily = Ui.Num, FontSize = 12, Foreground = accent, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center });
+            g.Children.Add(new TextBlock { Text = Ui.T(label), FontFamily = Ui.Num, FontSize = 12, Foreground = accent, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center });
             var v = new TextBlock { Text = "–", FontFamily = Ui.Num, FontSize = 15, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(v, 1); g.Children.Add(v);
             _p.Children.Add(g); _v[id] = v;
@@ -40,12 +40,12 @@ public sealed class Readout : Border
     private void Put(string id, string t) { if (_v.TryGetValue(id, out var b) && b.Text != t) b.Text = t; }
     public void Show(Sample s, string fps)
     {
-        var fr = CultureInfo.GetCultureInfo("fr-FR");
+        var fr = Ui.Culture;
         var f = fps.Split('|');
         Put("fps", f.Length == 2 ? f[0] : "–"); Put("low", f.Length == 2 ? f[1] : "–");
-        Put("gpu", s.Gpu is { } g ? $"{g:0} %" : "–"); Put("temp", s.GpuTemp is { } t ? $"{t:0}" : "–");
-        Put("vram", s.VramGb is { } v ? v.ToString("0.0", fr) + " Go" : "–"); Put("cpu", $"{s.Cpu:0} %"); Put("ram", s.RamUsedGb.ToString("0.0", fr) + " Go");
-        Put("clock", DateTime.Now.ToString("HH:mm"));
+        Put("gpu", s.Gpu is { } g ? Ui.T($"{g:0} %") : "–"); Put("temp", s.GpuTemp is { } t ? $"{t:0}" : "–");
+        Put("vram", s.VramGb is { } v ? Ui.T(v.ToString("0.0", fr) + " Go") : "–"); Put("cpu", Ui.T($"{s.Cpu:0} %")); Put("ram", Ui.T(s.RamUsedGb.ToString("0.0", fr) + " Go"));
+        Put("clock", DateTime.Now.ToString(Lang.En ? "t" : "HH:mm", fr));
     }
 }
 
@@ -89,7 +89,7 @@ public static class Overlays
         if (!need && _listening) Monitor.Updated -= OnSample;
         _listening = need;
         if (Monitor.Last is { } l) Paint(l);
-        if (!(s.GameOverlay is { Enabled: true } g && (g.Fps || g.Low)) && Elevated.Connected) _ = Elevated.Call("fpsstop");
+        if (!(s.GameOverlay is { Enabled: true } g && (g.Fps || g.Low)) && Elevated.Connected && Bench.State == Bench.Step.Idle) _ = Elevated.Call("fpsstop");
     }
     public static void Close() { if (_listening) Monitor.Updated -= OnSample; _listening = false; _game?.Close(); _desk?.Close(); }
 

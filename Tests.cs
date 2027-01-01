@@ -76,6 +76,47 @@ internal static class Tests
             Reg.DeleteTree(Scope.Machine, bk + "@S-1-A"); Is(Engine.HasBackup(bing), "sauvegarde de la 0.4.0 reconnue"); Engine.Revert(bing); Is(!bing.IsOn && !Undo.Others(), "sauvegarde de la 0.4.0 rendue");
             Reg.UserSid = me;
 
+            // measures: real differences told from noise
+            List<long> Frames(double ms, int seconds) { var l = new List<long>(); for (double t = 0; t < seconds * 1000.0; t += ms) l.Add(1_000_000_000_000 + (long)(t * 10_000)); return l; }
+            var m60 = Bench.Parse(Bench.Compute(Frames(10, 60)));
+            Is(Math.Abs(m60.Low - 100) < 1 && m60.Slices.Count is 11 or 12 && m60.Slices.All(x => Math.Abs(x - 100) < 1), "mesure : 100 images par seconde");
+            var hitch = Frames(10, 60); for (int i = 0; i < hitch.Count; i++) if (i >= 3000) hitch[i] += 2_000_000; // one freeze of 200 ms
+            Is(Bench.Parse(Bench.Compute(hitch)).Low < 90, "mesure : un à-coup fait baisser le 1 %");
+            Is(Bench.Compute(Frames(10, 5)) == "" && Bench.Compute([]) == "", "mesure : trop courte refusée");
+            BenchRun Br(bool after, params double[] v) => new() { After = after, Slices = [.. v] };
+            Is(Bench.Compare([Br(false, 100, 101, 99, 100)]) == null, "comparatif : un seul côté");
+            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(true, 110, 111, 109, 110)]) is { Real: true, Percent: > 9.5 and < 10.5 }, "comparatif : gain réel");
+            Is(Bench.Compare([Br(false, 100, 101, 99, 100), Br(true, 102, 101, 101, 102)]) is { Real: false }, "comparatif : trop petit pour compter");
+            Is(Bench.Compare([Br(false, 80, 120, 70, 130), Br(true, 90, 130, 80, 140)]) is { Real: false }, "comparatif : noyé dans les variations");
+            string calls = ""; uint inFront = 7; int asked = 0;
+            (uint pid, string result) Go(Func<uint> front) { calls = ""; return System.Threading.Tasks.Task.Run(() => Bench.Run((op, a) => { calls += op + a + " "; return System.Threading.Tasks.Task.FromResult(op == "benchend" ? "90|100" : ""); }, front, 1, default)).GetAwaiter().GetResult(); }
+            Is(Go(() => inFront) == (7u, "90|100") && calls == "bench0 bench7 benchend ", "mesure : autorisation, puis jeu, puis fin");
+            string? Fails(Func<uint> f) { try { Go(f); return null; } catch (InvalidOperationException e) { return e.Message; } }
+            Is(Fails(() => ++asked > 20 ? 0u : 7u)?.StartsWith("Tu as quitté") == true, "mesure : jeu quitté"); Is(Fails(() => 0)?.StartsWith("Aucun jeu") == true, "mesure : aucun jeu");
+            asked = 0; Is(Go(() => ++asked == 20 ? 0u : 7u).pid == 7, "mesure : un bref passage derrière ne l'annule pas");
+
+            // a whole press of "Tout optimiser", undone later
+            var two = new[] { Catalog.Find("priv.adid")!, Catalog.Find("perf.menudelay")! }; var b5 = Dump();
+            foreach (var t in two) Engine.Apply(t);
+            var batch = new Batch { When = DateTime.UtcNow, Ids = two.Select(t => t.Id).ToList() };
+            Is(AllIn.Remaining(batch, Engine.History(World.Optimize)).Count == 2, "lot : tout est à annuler");
+            Engine.Revert(two[0]); Is(AllIn.Remaining(batch, Engine.History(World.Optimize)).SequenceEqual([two[1]]), "lot : ce qui est déjà annulé n'y est plus");
+            Is(AllIn.Remaining(new() { When = DateTime.UtcNow.AddHours(-1), Ids = batch.Ids }, Engine.History(World.Optimize)).Count == 0, "lot : un réglage remis plus tard n'en fait pas partie");
+            Engine.Revert(two[1]); Is(Dump() == b5, "lot : retour exact");
+
+            // profiles
+            var ps = new Settings { GamePlan = "commun", CloseInGame = ["a.exe"], Profiles = new() { [@"C:\Jeu\X.exe"] = new() { Plan = "", Close = [] } } };
+            Is(GameWatcher.ProfileFor(ps, @"c:\jeu\x.exe") is { Plan: "", Close.Count: 0 } && GameWatcher.ProfileFor(ps, @"C:\autre.exe") is { Plan: "commun", Close.Count: 1 }, "profil du jeu, sinon réglages communs");
+
+            // theme tried for a few seconds
+            foreach (var first in new[] { true, false })
+            {
+                if (!first) Themes.Apply(Themes.Builtin[1], false);
+                var b6 = Dump(); var back = Themes.Remember(false); Themes.Apply(Themes.Builtin[3], false); Is(Dump() != b6, "essai : thème posé"); back(); Is(Dump() == b6, "essai : retour exact, premier thème=" + first);
+            }
+            Themes.RestoreOrigin();
+
+            English(Is);
             Is(ServiceOp.Parse("2dr") == (2, true, true) && ServiceOp.Parse("2s") == (2, false, false) && ServiceOp.Parse("3r") == (3, false, true) && ServiceOp.Parse("2d") == (2, true, true) && ServiceOp.Parse("3") == (3, false, false), "état des services, anciennes sauvegardes comprises");
             Is(Native.ServiceRunning("RpcSs") == true && Native.ServiceRunning("helium-inexistant") == null, "lecture de l'état d'un service");
             Is(Dns.SameServers("1.1.1.1,1.0.0.1", ["1.1.1.1", "1.0.0.1"]) && Dns.SameServers("", []) && Dns.SameServers(null, []) && !Dns.SameServers("1.1.1.1", []) && Dns.SameServers("2606:4700:4700:0::1111", ["2606:4700:4700::1111"]), "comparaison des DNS");
@@ -184,6 +225,28 @@ internal static class Tests
         log.AppendLine($"{n} vérifications, {bad} échec(s)");
         File.WriteAllText(Path.Combine(dir, "resultat.txt"), log.ToString());
         return bad == 0 ? 0 : 1;
+    }
+
+    private static void English(Action<bool, string> Is)
+    {
+        var lines = Lang.Lines().ToList(); var fr = lines.Select(l => l.fr).ToHashSet();
+        Is(fr.Count == lines.Count, "anglais : pas de doublon");
+        static string Marks(string s) => string.Concat(System.Text.RegularExpressions.Regex.Matches(s, @"\{\d\}").Select(m => m.Value).Order());
+        foreach (var l in lines) Is(l.en != "" && Marks(l.fr) == Marks(l.en), "anglais : " + l.fr);
+        var used = Catalog.All.SelectMany(t => new[] { t.Title, t.Text, t.Group, t.Warning ?? "" }.Concat(t.Variants.Select(v => v.Label)))
+            .Concat(Catalog.Myths.SelectMany(m => new[] { m.Title, m.Why })).Concat(Cleaner.Items.SelectMany(i => new[] { i.Title, i.Text })).Concat(Dns.Providers.Select(p => p.Text))
+            .Concat(Shell.OptPages.Concat(Shell.CusPages).Select(p => p.Name)).Concat(Themes.Builtin.Select(t => t.Name)).Concat(Zones.Layouts.Select(l => l.Name));
+        foreach (var s in used.Where(s => s != "").Distinct()) Is(fr.Contains(s), "anglais manquant : " + s);
+        try
+        {
+            Lang.Use("en");
+            Is(Lang.T("12 réglages conseillés") == "12 recommended settings" && Lang.T("Nettoyage : 7.1 Go") == "Cleanup: 7.1 GB" && Lang.T("Écran 1 : 2560 × 1440, principal") == "Screen 1: 2560 × 1440, main", "anglais : valeurs reprises");
+            Is(Lang.T("Mode Jeu de Windows : Réglage inconnu.") == "Windows Game Mode: Unknown setting.", "anglais : morceaux traduits aussi");
+            Is(Lang.T(@"C:\Jeux\X.exe") == @"C:\Jeux\X.exe" && Cleaner.Size(7_600_000_000) == "7.1 Go", "anglais : le reste intact, point décimal");
+            Is(Lang.Notes("## Français\nbonjour\n\n## English\nhello") == "hello" && Lang.Notes("seul") == "seul", "notes en anglais");
+            Lang.Use("fr"); Is(Lang.T("Annuler") == "Annuler" && Lang.Notes("## Français\r\nbonjour\r\n\r\n## English\r\nhello") == "bonjour", "notes en français");
+        }
+        finally { Lang.Use("fr"); }
     }
 
     /// <summary>Plays GitHub on this PC: every answer the real one could give, good or bad.</summary>

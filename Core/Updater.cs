@@ -78,7 +78,7 @@ public static class Updater
             var sum = a.TryGetProperty("digest", out var g) ? g.GetString() ?? "" : "";
             var size = a.GetProperty("size").GetInt64();
             if (!url.StartsWith(files, StringComparison.Ordinal) || !sum.StartsWith("sha256:") || sum.Length != 71 || size is <= 0 or > MaxSize) return null;
-            var notes = o.TryGetProperty("body", out var b) ? b.GetString()?.Trim() ?? "" : "";
+            var notes = o.TryGetProperty("body", out var b) ? Lang.Notes(b.GetString() ?? "") : "";
             return new(v, notes.Length > 1500 ? notes[..1500] + "…" : notes, url, size, sum[7..]);
         }
         catch (Exception e) when (e is JsonException or System.Collections.Generic.KeyNotFoundException or InvalidOperationException or FormatException) { throw new InvalidDataException("Réponse de GitHub illisible.", e); }

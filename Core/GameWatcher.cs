@@ -99,21 +99,22 @@ public static class GameWatcher
         ForegroundGame = game ? pid : 0; ForegroundWindow = game ? h : IntPtr.Zero;
         if (game) { Playing = Path.GetFileNameWithoutExtension(path); Remember(path!); }
         var (begin, end) = Track(Games, ForegroundGame, p => Alive(p) && !Ignored(Native.ProcessPath(p)));
-        if (begin && Settings.Current.GameMode) BeginSession();
+        if (begin && Settings.Current.GameMode) BeginSession(path!);
         if (end) { Playing = null; EndSession(); }
         if (before != (ForegroundGame, Playing)) Changed?.Invoke();
     }
     private static bool Alive(uint pid) { try { using var p = Process.GetProcessById((int)pid); return true; } catch (ArgumentException) { return false; } }
 
-    private static void BeginSession()
+    internal static GameProfile ProfileFor(Settings s, string path) => s.Profiles.FirstOrDefault(p => p.Key.Equals(path, StringComparison.OrdinalIgnoreCase)).Value ?? new() { Plan = s.GamePlan, Close = s.CloseInGame.ToList() };
+    private static void BeginSession(string path)
     {
-        var s = Settings.Current;
-        if (Guid.TryParse(s.GamePlan, out var plan) && PowerPlans.Active() is { } now && now != plan && s.PlanToRestore == "")
+        var s = Settings.Current; var p0 = ProfileFor(s, path);
+        if (Guid.TryParse(p0.Plan, out var plan) && PowerPlans.Active() is { } now && now != plan && s.PlanToRestore == "")
         {
             s.PlanToRestore = now.ToString(); Settings.Save();
             PowerPlans.Set(plan);
         }
-        foreach (var exe in s.CloseInGame)
+        foreach (var exe in p0.Close)
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
                 using (p)
                 {

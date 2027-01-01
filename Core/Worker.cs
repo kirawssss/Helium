@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -125,6 +127,8 @@ public static class Worker
             case "measure": return Cleaner.MeasureMachine(q.A).ToString();
             case "dns": Dns.Set(int.Parse(q.A), q.B); return "";
             case "fps": return FpsTrace.Read(uint.Parse(q.A));
+            case "bench": FpsTrace.BenchBegin(uint.Parse(q.A)); return "";
+            case "benchend": return FpsTrace.BenchEnd();
             case "fpsstop": FpsTrace.Stop(); return "";
             case "restorepoint":
                 Sys.Run(@"WindowsPowerShell\v1.0\powershell.exe", "-NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; Checkpoint-Computer -Description 'Helium' -RestorePointType MODIFY_SETTINGS -WarningAction Stop\"", true, 180000);
@@ -148,6 +152,14 @@ public static class Do
     {
         if (t.Admin) await Elevated.Call("revert", t.Id); else await Task.Run(() => Engine.Revert(t));
         await Settle(t);
+    }
+    /// <summary>Undoes several tweaks, administrator ones first so that a refusal stops everything. Returns how many failed.</summary>
+    public static async Task<(int bad, Restart need)> RevertAll(IEnumerable<Tweak> l)
+    {
+        int bad = 0; var need = Restart.None;
+        foreach (var t in l.OrderByDescending(t => t.Admin))
+            try { await Revert(t); if (t.Restart > need) need = t.Restart; } catch (OperationCanceledException) { throw; } catch { bad++; }
+        return (bad, need);
     }
     private static async Task Settle(Tweak t)
     {

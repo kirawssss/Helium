@@ -16,7 +16,7 @@ internal abstract class Page : StackPanel
     protected Page(string title, string intro = "")
     {
         Margin = new Thickness(26, 16, 34, 60); MaxWidth = 900; HorizontalAlignment = HorizontalAlignment.Stretch;
-        Children.Add(new TextBlock { Text = title, FontFamily = Ui.Num, FontSize = 32, FontWeight = FontWeights.Light });
+        Children.Add(new TextBlock { Text = Ui.T(title), FontFamily = Ui.Num, FontSize = 32, FontWeight = FontWeights.Light });
         if (intro != "") { var t = Ui.Text(intro, 14.5, "Soft", 6); t.MaxWidth = 640; t.HorizontalAlignment = HorizontalAlignment.Left; Children.Add(t); }
         Loaded += (_, _) => { foreach (var l in _live) l.on(); }; Unloaded += (_, _) => { foreach (var l in _live) l.off(); };
     }
@@ -61,14 +61,14 @@ internal sealed class OverviewPage : Page
         var cpu = new Spectrum(); var gpu = new Spectrum(); var ram = new Spectrum();
         var (r1, v1, d1) = Meter("Processeur", cpu); var (r2, v2, d2) = Meter("Carte graphique", gpu); var (r3, v3, d3) = Meter("Mémoire", ram);
         Add(r1, 22); Add(r2, 12); Add(r3, 12);
-        var fr = System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+        var fr = Ui.Culture;
         void Paint(Sample s)
         {
             cpu.Push(s.Cpu); gpu.Push(s.Gpu ?? 0); ram.Push(s.Ram);
-            v1.Text = $"{s.Cpu:0} %"; v2.Text = s.Gpu is { } g ? $"{g:0} %" : "–"; v3.Text = $"{s.Ram:0} %";
+            v1.Text = Ui.T($"{s.Cpu:0} %"); v2.Text = s.Gpu is { } g ? Ui.T($"{g:0} %") : "–"; v3.Text = Ui.T($"{s.Ram:0} %");
             d1.Text = Environment.ProcessorCount + " threads";
-            d2.Text = string.Join(" · ", new[] { s.GpuTemp is { } t ? $"{t:0} °C" : null, s.VramGb is { } m ? m.ToString("0.0", fr) + " Go de VRAM" : null }.Where(x => x != null));
-            d3.Text = $"{s.RamUsedGb.ToString("0.0", fr)} sur {s.RamTotalGb.ToString("0", fr)} Go";
+            d2.Text = string.Join(" · ", new[] { s.GpuTemp is { } t ? $"{t:0} °C" : null, s.VramGb is { } m ? Ui.T(m.ToString("0.0", fr) + " Go de VRAM") : null }.Where(x => x != null));
+            d3.Text = Ui.T($"{s.RamUsedGb.ToString("0.0", fr)} sur {s.RamTotalGb.ToString("0", fr)} Go");
         }
         void On(Sample s) => Dispatcher.InvokeAsync(() => Paint(s));
         WhileShown(() => Monitor.Updated += On, () => Monitor.Updated -= On);
@@ -96,7 +96,7 @@ internal sealed class OverviewPage : Page
     private static async Task ApplyAll(List<Tweak> todo)
     {
         var sh = Shell.Current!;
-        var boxes = todo.Select(t => (t, c: new CheckBox { IsChecked = true, Content = t.Title, Margin = new Thickness(0, 5, 0, 5), ToolTip = t.Text })).ToList();
+        var boxes = todo.Select(t => (t, c: new CheckBox { IsChecked = true, Content = Ui.T(t.Title), Margin = new Thickness(0, 5, 0, 5), ToolTip = Ui.T(t.Text) })).ToList();
         var p = new StackPanel(); p.Children.Add(Ui.Text("Décoche ce que tu veux garder tel quel. Windows demandera une autorisation une seule fois.", 14, "Soft"));
         p.Children.Add(new Border { Height = 8 }); foreach (var b in boxes) p.Children.Add(b.c);
         if (!await sh.Ask("Appliquer les réglages conseillés", p, "Appliquer")) return;
@@ -122,8 +122,8 @@ internal sealed class TweaksPage : Page
         var all = Catalog.All.Where(t => t.World == w && t.Expert == expert && t.Available).ToList();
         if (!expert)
         {
-            var q = new TextBox { Tag = "Chercher un réglage", Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
-            System.Windows.Automation.AutomationProperties.SetName(q, "Chercher un réglage");
+            var q = new TextBox { Tag = Ui.T("Chercher un réglage"), Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
+            System.Windows.Automation.AutomationProperties.SetName(q, Ui.T("Chercher un réglage"));
             q.TextChanged += (_, _) => Fill(all, q.Text.Trim(), w);
             Add(q, 18);
         }
@@ -133,7 +133,7 @@ internal sealed class TweaksPage : Page
     private void Fill(List<Tweak> all, string q, World w, bool expert = false)
     {
         _list.Children.Clear();
-        var hit = all.Where(t => q == "" || Has(t.Title, q) || Has(t.Text, q) || Has(t.Group, q)).ToList();
+        var hit = all.Where(t => q == "" || Has(Ui.T(t.Title), q) || Has(Ui.T(t.Text), q) || Has(Ui.T(t.Group), q)).ToList();
         foreach (var g in hit.GroupBy(t => t.Group))
         {
             if (expert) { var l = Ui.List(g.Select(TweakRow)); l.Margin = new Thickness(0, 14, 0, 0); _list.Children.Add(l); continue; }
@@ -149,7 +149,7 @@ internal sealed class TweaksPage : Page
             _list.Children.Add(Ui.List(Catalog.Myths.Select(m => Ui.Row(m.Title, m.Why))));
         }
     }
-    private static bool Has(string s, string q) => System.Globalization.CultureInfo.GetCultureInfo("fr-FR").CompareInfo.IndexOf(s, q, System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0;
+    private static bool Has(string s, string q) => Ui.Culture.CompareInfo.IndexOf(s, q, System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0;
     private static new Grid Opacity() => Ui.Row("Opacité", "Toute la barre, icônes comprises. Helium doit rester ouvert.", Ui.Slide(20, 100, Settings.Current.TaskbarOpacity, 5, v => $"{v:0} %", v => { Settings.Current.TaskbarOpacity = (int)v; Settings.Save(); Custom.Taskbar.Opacity((int)v); }), Ui.Chip("Expérimental"));
 }
 
@@ -175,11 +175,11 @@ internal sealed class CleanPage : Page
     public CleanPage() : base("Nettoyage", "Seulement des fichiers que Windows et tes applications recréent d'eux-mêmes. Ce qui est en cours d'utilisation est laissé en place.")
     {
         var boxes = new List<(CleanItem i, CheckBox c, TextBlock size, long[] bytes)>();
-        var total = new TextBlock { FontFamily = Ui.Num, FontSize = 30, FontWeight = FontWeights.Light, Text = "Calcul…", VerticalAlignment = VerticalAlignment.Center };
+        var total = new TextBlock { FontFamily = Ui.Num, FontSize = 30, FontWeight = FontWeights.Light, Text = Ui.T("Calcul…"), VerticalAlignment = VerticalAlignment.Center };
         Button go = null!;
-        void Sum() { var n = boxes.Where(b => b.c.IsChecked == true).Sum(b => b.bytes[0]); total.Text = n == 0 ? "Rien à nettoyer" : Cleaner.Size(n); go.IsEnabled = n > 0; }
+        void Sum() { var n = boxes.Where(b => b.c.IsChecked == true).Sum(b => b.bytes[0]); total.Text = Ui.T(n == 0 ? "Rien à nettoyer" : Cleaner.Size(n)); go.IsEnabled = n > 0; }
         // side by side: one huge cache must not hold back the other sizes
-        async Task Measure() { await Task.WhenAll(boxes.Select(async b => { b.bytes[0] = await Cleaner.Measure(b.i); b.size.Text = Cleaner.Size(b.bytes[0]); })); Sum(); }
+        async Task Measure() { await Task.WhenAll(boxes.Select(async b => { b.bytes[0] = await Cleaner.Measure(b.i); b.size.Text = Ui.T(Cleaner.Size(b.bytes[0])); })); Sum(); }
         go = Ui.Btn("Nettoyer la sélection", async () =>
         {
             var sel = boxes.Where(b => b.c.IsChecked == true && b.bytes[0] > 0).ToList();
@@ -192,7 +192,7 @@ internal sealed class CleanPage : Page
         foreach (var i in Cleaner.Items)
         {
             var size = new TextBlock { Text = "…", FontFamily = Ui.Num, FontSize = 15, Width = 74, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            var c = new CheckBox { IsChecked = i.Default }; System.Windows.Automation.AutomationProperties.SetName(c, i.Title); c.Checked += (_, _) => Sum(); c.Unchecked += (_, _) => Sum();
+            var c = new CheckBox { IsChecked = i.Default }; System.Windows.Automation.AutomationProperties.SetName(c, Ui.T(i.Title)); c.Checked += (_, _) => Sum(); c.Unchecked += (_, _) => Sum();
             boxes.Add((i, c, size, new long[1]));
         }
         Add(Ui.List(boxes.Select(b => Ui.Row(b.i.Title, b.i.Text, Ui.Across(b.size, b.c), b.i.Admin ? [Ui.Chip("Administrateur")] : []))), 16);
@@ -213,7 +213,7 @@ internal sealed class AppsPage : Page
         {
             if (!Children.Contains(load)) return;
             List<StoreApp> l = [];
-            if (!await Ui.Guard(async () => l = await StoreApps.List())) { load.Text = "La liste n'a pas pu être lue."; return; }
+            if (!await Ui.Guard(async () => l = await StoreApps.List())) { load.Text = Ui.T("La liste n'a pas pu être lue."); return; }
             Children.Remove(load);
             foreach (var g in l.GroupBy(a => a.Suggested).OrderByDescending(g => g.Key))
             {
@@ -232,7 +232,7 @@ internal sealed class AppsPage : Page
             await StoreApps.Remove(a);
             row.Children.RemoveAt(1);
             var b = Ui.Btn("Réinstaller", () => StoreApps.Reinstall(a.Family), "Quiet"); Grid.SetColumn(b, 1); row.Children.Add(b);
-            Ui.RowText(row).Text = "Désinstallée.";
+            Ui.RowText(row).Text = Ui.T("Désinstallée.");
         }));
         return row;
     }
@@ -262,7 +262,7 @@ internal sealed class NetworkPage : Page
         Loaded += async (_, _) =>
         {
             if (!first) return; first = false;
-            foreach (var (ip, t) in cells) { var ms = await Dns.Measure(ip); t.Text = ms is { } v ? $"{v:0} ms" : "Muet"; }
+            foreach (var (ip, t) in cells) { var ms = await Dns.Measure(ip); t.Text = ms is { } v ? $"{v:0} ms" : Ui.T("Muet"); }
         };
     }
 }
@@ -286,7 +286,7 @@ internal sealed class GamePage : Page
             var rows = s.CloseInGame.ToList().Select(x => (UIElement)Ui.Row(Path.GetFileNameWithoutExtension(x), x, Ui.Btn("Retirer", () => { s.CloseInGame.Remove(x); Settings.Save(); Fill(); }, "Quiet"))).ToList();
             rows.Add(Ui.Row("Ajouter une application", "Elle reçoit une demande de fermeture normale, rien n'est forcé.", Ui.Btn("Choisir…", () =>
             {
-                var d = new Microsoft.Win32.OpenFileDialog { Filter = "Applications|*.exe", Title = "Application à fermer en jeu" };
+                var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Applications") + "|*.exe", Title = Ui.T("Application à fermer en jeu") };
                 if (d.ShowDialog() == true && !s.CloseInGame.Contains(d.FileName)) { s.CloseInGame.Add(d.FileName); Settings.Save(); Fill(); }
             })));
             host.Children.Add(Ui.List(rows));
@@ -297,11 +297,41 @@ internal sealed class GamePage : Page
         var seen = s.GamesSeen.Where(File.Exists).ToList();
         Add(Ui.List(seen.Count == 0
             ? [Ui.Row("Rien pour l'instant", "Chaque jeu apparaît ici après son premier lancement. Si une autre application s'y glisse, tu pourras l'exclure.")]
-            : seen.Select(x => (UIElement)Ui.Row(Path.GetFileNameWithoutExtension(x), x, Ui.Switch(!s.NotGames.Contains(x, StringComparer.OrdinalIgnoreCase), on =>
+            : seen.Select(x =>
             {
-                s.NotGames = on ? s.NotGames.Where(y => !y.Equals(x, StringComparison.OrdinalIgnoreCase)).ToList() : [.. s.NotGames, x]; Settings.Save();
-            })))));
-        Add(Ui.Text("Éteins ce qui n'est pas un jeu : la session et l'overlay l'ignoreront.", 13, "Soft", 10));
+                var name = Path.GetFileNameWithoutExtension(x);
+                var on = Ui.Switch(!s.NotGames.Contains(x, StringComparer.OrdinalIgnoreCase), v => { s.NotGames = v ? s.NotGames.Where(y => !y.Equals(x, StringComparison.OrdinalIgnoreCase)).ToList() : [.. s.NotGames, x]; Settings.Save(); });
+                var prof = Ui.Btn("Profil…", () => Profile(x, name, plans));
+                System.Windows.Automation.AutomationProperties.SetName(on, name); System.Windows.Automation.AutomationProperties.SetName(prof, Ui.T("Profil…") + " " + name);
+                return (UIElement)Ui.Row(name, x, Ui.Across(prof, on), s.Profiles.ContainsKey(x) ? [Ui.Chip("Profil à part", true)] : []);
+            })));
+        Add(Ui.Text("Éteins ce qui n'est pas un jeu : la session et l'overlay l'ignoreront. Un profil donne à un jeu ses propres réglages de session.", 13, "Soft", 10));
+    }
+
+    private static async Task Profile(string path, string name, List<(Guid id, string name)> plans)
+    {
+        var s = Settings.Current; var had = s.Profiles.TryGetValue(path, out var old);
+        var own = had; var plan = had ? old!.Plan : s.GamePlan; var close = (had ? old!.Close : s.CloseInGame).ToList();
+        var ids = plans.Select(p => p.id.ToString()).Prepend("").ToList();
+        var more = new StackPanel { IsEnabled = own, Opacity = own ? 1 : .5 };
+        void Fill()
+        {
+            more.Children.Clear();
+            var rows = new List<UIElement> { Ui.Row("Mode d'alimentation", "", Ui.Choice(plans.Select(p => p.name).Prepend("Ne pas changer"), Math.Max(0, ids.IndexOf(plan)), i => { plan = ids[i]; })) };
+            rows.AddRange(close.Select(x => Ui.Row(Path.GetFileNameWithoutExtension(x), x, Ui.Btn("Retirer", () => { close.Remove(x); Fill(); }, "Quiet"))));
+            rows.Add(Ui.Row("Application à fermer", "", Ui.Btn("Choisir…", () =>
+            {
+                var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Applications") + "|*.exe", Title = Ui.T("Application à fermer en jeu") };
+                if (d.ShowDialog() == true && !close.Contains(d.FileName)) { close.Add(d.FileName); Fill(); }
+            })));
+            var l = Ui.List(rows); l.Margin = new Thickness(0, 12, 0, 0); more.Children.Add(l);
+        }
+        Fill();
+        var p = new StackPanel { Children = { Ui.List(Ui.Row("Réglages propres à ce jeu", "Éteint, il suit les réglages communs de la page.", Ui.Switch(own, v => { own = v; more.IsEnabled = v; more.Opacity = v ? 1 : .5; }))), more } };
+        if (!await Shell.Current!.Ask(name, p, "Enregistrer")) return;
+        var all = new Dictionary<string, GameProfile>(s.Profiles); // replaced, never edited: the watcher reads it from its own thread
+        if (own) all[path] = new() { Plan = plan, Close = close }; else all.Remove(path);
+        s.Profiles = all; Settings.Save(); Shell.Current?.Go(World.Optimize, "jeu");
     }
 }
 
@@ -310,8 +340,8 @@ internal sealed class HistoryPage : Page
     public HistoryPage(World w) : base("Historique", w == World.Optimize ? "Ce que Helium a changé côté optimisation. Annuler remet la valeur d'avant." : "Ce que Helium a changé dans l'apparence. Annuler remet la valeur d'avant.")
     {
         var h = Engine.History(w);
-        var rows = h.Select(c => (UIElement)Ui.Row(c.Tweak.Title, c.When.ToString("d MMMM yyyy 'à' HH:mm", System.Globalization.CultureInfo.GetCultureInfo("fr-FR")), Ui.Btn("Annuler", async () => { await Do.Revert(c.Tweak); Shell.Current?.Need(c.Tweak.Restart); Again(w); }))).ToList();
-        void Extra(bool has, string title, Action undo) { if (has) rows.Add(Ui.Row(title, "", Ui.Btn("Annuler", () => { undo(); Again(w); }))); }
+        var rows = h.Select(c => (UIElement)Ui.Row(c.Tweak.Title, c.When.ToString("g", Ui.Culture), Ui.Btn(Lang.En ? "Undo" : "Annuler", async () => { await Do.Revert(c.Tweak); Shell.Current?.Need(c.Tweak.Restart); Again(w); }))).ToList();
+        void Extra(bool has, string title, Action undo) { if (has) rows.Add(Ui.Row(title, "", Ui.Btn(Lang.En ? "Undo" : "Annuler", () => { Shell.Current?.EndTrial(false); undo(); Again(w); }))); }
         if (w == World.Customize)
         {
             Extra(Custom.Themes.HasOrigin, "Thème Helium", Custom.Themes.RestoreOrigin);
@@ -323,12 +353,19 @@ internal sealed class HistoryPage : Page
         if (h.Count > 1) Add(Ui.Btn(w == World.Optimize ? "Tout annuler" : "Annuler tous ces réglages", async () =>
         {
             if (!await Shell.Current!.Ask("Tout annuler ?", $"Les {h.Count} réglages listés reprennent leur valeur d'avant Helium.", "Tout annuler")) return;
-            var bad = 0; var need = Restart.None;
-            foreach (var c in h) try { await Do.Revert(c.Tweak); if (c.Tweak.Restart > need) need = c.Tweak.Restart; } catch (OperationCanceledException) { throw; } catch { bad++; }
+            await Back(h.Select(c => c.Tweak));
+        }), 20).HorizontalAlignment = HorizontalAlignment.Left;
+        var packs = w != World.Optimize ? [] : Settings.Current.Batches.Select(b => (b, left: AllIn.Remaining(b, h))).Where(x => x.left.Count > 0).ToList();
+        if (packs.Count > 0)
+            Add(Ui.List(packs.Select(x => (UIElement)Ui.Row("« Tout optimiser »", $"{x.b.When.ToLocalTime().ToString("g", Ui.Culture)} (réglages encore actifs : {x.left.Count})", Ui.Btn("Annuler l'ensemble", () => Back(x.left))))), 18);
+        Add(Ui.List(rows), 18);
+
+        async Task Back(IEnumerable<Tweak> l)
+        {
+            var (bad, need) = await Do.RevertAll(l.ToList());
             Again(w); Shell.Current?.Need(need);
             Shell.Current?.Toast(bad == 0 ? "Tout est revenu comme avant." : $"{bad} réglages n'ont pas pu être annulés, ils restent dans la liste.");
-        }), 20).HorizontalAlignment = HorizontalAlignment.Left;
-        Add(Ui.List(rows), 18);
+        }
     }
     private static void Again(World w) => Shell.Current?.Go(w, w == World.Optimize ? "histo-o" : "histo-c");
 }

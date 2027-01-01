@@ -34,6 +34,7 @@ internal sealed class Shell : Window
         new("applis", "Applications", "\uE71D", () => new AppsPage()),
         new("reseau", "Réseau", "\uE968", () => new NetworkPage()),
         new("jeu", "Session de jeu", "\uE7FC", () => new GamePage()),
+        new("mesure", "Avant / après", "\uE9D2", () => new BenchPage()),
         new("expert", "Expert", "\uE7BA", () => new TweaksPage(World.Optimize, true)),
         new("histo-o", "Historique", "\uE81C", () => new HistoryPage(World.Optimize)),
     ];
@@ -57,6 +58,7 @@ internal sealed class Shell : Window
     private readonly TextBlock _toastText = Ui.Text("", 13.5);
     private readonly Border _reboot;
     private readonly Button _update;
+    private readonly Border _trialBar;
     private readonly TranslateTransform _tube = new();
     private readonly TextBlock _tabO, _tabC;
     private readonly Border _tubeGlow;
@@ -84,23 +86,23 @@ internal sealed class Shell : Window
 
         // title bar
         var bar = new Grid();
-        var logo = new Button { Style = (Style)Application.Current.Resources["Quiet"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(12, 0, 0, 0), Padding = new Thickness(8, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Accueil", Content = Ui.Across(Element(28), new TextBlock { Text = "Helium", FontFamily = Ui.Num, FontSize = 17, VerticalAlignment = VerticalAlignment.Center }) };
+        var logo = new Button { Style = (Style)Application.Current.Resources["Quiet"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(12, 0, 0, 0), Padding = new Thickness(8, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center, ToolTip = Ui.T("Accueil"), Content = Ui.Across(Element(28), new TextBlock { Text = "Helium", FontFamily = Ui.Num, FontSize = 17, VerticalAlignment = VerticalAlignment.Center }) };
         logo.Click += (_, _) => Home(); bar.Children.Add(logo); WindowChrome.SetIsHitTestVisibleInChrome(logo, true);
 
         // the tube: gas lights the side you are on
         _tubeGlow = new Border { Width = 148, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(15), Margin = new Thickness(3), RenderTransform = _tube };
         _tubeGlow.Background = new LinearGradientBrush(new GradientStopCollection { _g1, _g2 }, 0);
         _tubeGlow.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 26, ShadowDepth = 0, Opacity = .75, Color = Peach[1] };
-        TextBlock Tab(string s, int col) { var t = new TextBlock { Text = s, FontFamily = Ui.Num, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(t, col); return t; }
+        TextBlock Tab(string s, int col) { var t = new TextBlock { Text = Ui.T(s), FontFamily = Ui.Num, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(t, col); return t; }
         _tabO = Tab("Optimiser", 0); _tabC = Tab("Personnaliser", 1);
         var tabs = new Grid(); tabs.ColumnDefinitions.Add(new()); tabs.ColumnDefinitions.Add(new());
-        Button Hit(int col, World w, string n) { var b = new Button { Opacity = 0, Style = (Style)Application.Current.Resources["Quiet"] }; System.Windows.Automation.AutomationProperties.SetName(b, n); b.Click += (_, _) => Go(w); b.GotKeyboardFocus += (_, _) => { if (Keyboard.IsKeyDown(Key.Tab)) b.Opacity = .3; }; b.LostKeyboardFocus += (_, _) => b.Opacity = 0; Grid.SetColumn(b, col); return b; }
+        Button Hit(int col, World w, string n) { var b = new Button { Opacity = 0, Style = (Style)Application.Current.Resources["Quiet"] }; System.Windows.Automation.AutomationProperties.SetName(b, Ui.T(n)); b.Click += (_, _) => Go(w); b.GotKeyboardFocus += (_, _) => { if (Keyboard.IsKeyDown(Key.Tab)) b.Opacity = .3; }; b.LostKeyboardFocus += (_, _) => b.Opacity = 0; Grid.SetColumn(b, col); return b; }
         tabs.Children.Add(_tabO); tabs.Children.Add(_tabC); tabs.Children.Add(Hit(0, World.Optimize, "Optimiser")); tabs.Children.Add(Hit(1, World.Customize, "Personnaliser"));
         var tube = new Border { Width = 304, Height = 36, CornerRadius = new CornerRadius(18), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1), BorderBrush = new LinearGradientBrush(Color.FromArgb(0x66, 255, 240, 234), Color.FromArgb(0x1E, 255, 240, 234), 90), Background = new SolidColorBrush(Color.FromArgb(0x66, 6, 4, 5)), Child = new Grid { Children = { _tubeGlow, tabs } } };
         WindowChrome.SetIsHitTestVisibleInChrome(tube, true); bar.Children.Add(tube);
 
         var chrome = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-        void C(string g, string name, Action a) { var b = Ui.Btn(g, a, "Chrome"); b.ToolTip = name; System.Windows.Automation.AutomationProperties.SetName(b, name); WindowChrome.SetIsHitTestVisibleInChrome(b, true); chrome.Children.Add(b); }
+        void C(string g, string name, Action a) { var b = Ui.Btn(g, a, "Chrome"); b.ToolTip = Ui.T(name); System.Windows.Automation.AutomationProperties.SetName(b, Ui.T(name)); WindowChrome.SetIsHitTestVisibleInChrome(b, true); chrome.Children.Add(b); }
         C("\uE713", "Réglages de Helium", ShowAppPage);
         ((Button)chrome.Children[0]).FontSize = 15;
         C("\uE921", "Réduire", () => WindowState = WindowState.Minimized); C("\uE922", "Agrandir", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized); C("\uE8BB", "Fermer", Close);
@@ -114,6 +116,9 @@ internal sealed class Shell : Window
 
         _reboot = new Border { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 26, 22), Background = Ui.Res("Pop"), CornerRadius = new CornerRadius(12), Padding = new Thickness(16, 10, 10, 10) };
         Grid.SetRow(_reboot, 1); layout.Children.Add(_reboot);
+        _trialBar = new Border { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 84), Background = Ui.Res("Pop"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 11, 11, 11) };
+        Grid.SetRow(_trialBar, 1); layout.Children.Add(_trialBar);
+        Closing += (_, _) => EndTrial(false);
         _toast = new Border { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24, 0, 24, 24), Background = Ui.Res("Pop"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 12, 18, 13), MaxWidth = 640, Child = _toastText };
         System.Windows.Automation.AutomationProperties.SetLiveSetting(_toastText, System.Windows.Automation.AutomationLiveSetting.Polite);
         Grid.SetRow(_toast, 1); layout.Children.Add(_toast);
@@ -121,7 +126,7 @@ internal sealed class Shell : Window
         _root.Children.Add(_modal);
         Content = _root;
         StateChanged += (_, _) => _root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
-        Closed += (_, _) => { Current = null; Show(new Grid()); };
+        Closed += (_, _) => { if (Current == this) Current = null; Show(new Grid()); };
         Home();
     }
 
@@ -170,7 +175,7 @@ internal sealed class Shell : Window
         _nav.Children.Clear();
         foreach (var p in pages)
         {
-            var r = new RadioButton { Style = (Style)Application.Current.Resources["Nav"], Content = p.Name, Tag = p.Glyph, GroupName = "nav", IsChecked = p.Id == page };
+            var r = new RadioButton { Style = (Style)Application.Current.Resources["Nav"], Content = Ui.T(p.Name), Tag = p.Glyph, GroupName = "nav", IsChecked = p.Id == page };
             r.Checked += (_, _) => { _last[w] = p.Id; Show(p.Make()); };
             _nav.Children.Add(r);
         }
@@ -179,6 +184,27 @@ internal sealed class Shell : Window
     }
 
     internal object Page => _scroll.Content;
+    private (DispatcherTimer timer, Action back)? _trial;
+    /// <summary>The change is already in place: it stays only if the person says so in time. Closing the window counts as a no.</summary>
+    public void Trial(string name, int seconds, Action back)
+    {
+        EndTrial(false);
+        var t = Ui.Text("", 14); t.VerticalAlignment = VerticalAlignment.Center;
+        void Say() => t.Text = Ui.T($"Garder {Ui.T(name)} ? Retour dans {seconds} s.");
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) => { if (--seconds <= 0) EndTrial(false); else Say(); };
+        _trial = (timer, back); Say();
+        _trialBar.Child = Ui.Across(t, Ui.Btn("Revenir", () => EndTrial(false)), Ui.Btn("Garder", () => EndTrial(true), "Primary"));
+        _trialBar.Visibility = Visibility.Visible; timer.Start();
+    }
+    public void EndTrial(bool keep)
+    {
+        if (_trial is not { } x) return;
+        _trial = null; x.timer.Stop(); _trialBar.Visibility = Visibility.Collapsed;
+        if (!keep) _ = Ui.Guard(() => { x.back(); return Task.CompletedTask; });
+        if (_scroll.Content is Pages.ThemesPage) Go(World.Customize, "themes");
+    }
+
     public void ShowAppPage() { _nav.Children.Clear(); Show(new AppPage()); }
     private void Detach() { _scroll.Content = null; }
     private void Show(UIElement page)
@@ -193,7 +219,7 @@ internal sealed class Shell : Window
         if (Motion) { page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))); }
     }
 
-    public void Toast(string s) { _toastText.Text = s; _toast.Visibility = Visibility.Visible; _toastTimer.Stop(); _toastTimer.Start(); }
+    public void Toast(string s) { _toastText.Text = Ui.T(s); _toast.Visibility = Visibility.Visible; _toastTimer.Stop(); _toastTimer.Start(); }
 
     /// <summary>Says what is left to do for a change to show, without ever restarting anything alone.</summary>
     public void Need(Restart r)
@@ -212,7 +238,7 @@ internal sealed class Shell : Window
     internal void ShowUpdate(Update? u, int progress)
     {
         _update.Visibility = u == null ? Visibility.Collapsed : Visibility.Visible;
-        _update.Content = progress >= 0 ? $"Téléchargement {progress} %" : $"Version {u?.Version} disponible";
+        _update.Content = Ui.T(progress >= 0 ? $"Téléchargement {progress} %" : $"Version {u?.Version} disponible");
     }
     public async Task OfferUpdate()
     {
@@ -232,7 +258,7 @@ internal sealed class Shell : Window
         cancel.IsCancel = true;
         var foot = Ui.Across(cancel, yes); foot.HorizontalAlignment = HorizontalAlignment.Right; foot.Margin = new Thickness(0, 22, 0, 0);
         var p = new DockPanel { LastChildFill = true };
-        var h = new TextBlock { Text = title, FontFamily = Ui.Num, FontSize = 22, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+        var h = new TextBlock { Text = Ui.T(title), FontFamily = Ui.Num, FontSize = 22, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(h, Dock.Top); DockPanel.SetDock(foot, Dock.Bottom); p.Children.Add(h); p.Children.Add(foot);
         p.Children.Add(new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
         _modal.Children.Clear();
@@ -275,12 +301,12 @@ internal sealed class HomePage : Grid
             if (Shell.Motion) t.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(24, -34, TimeSpan.FromSeconds(6 + rnd.NextDouble() * 6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
         }
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(38, 0, 30, 36) };
-        words.Children.Add(new TextBlock { Text = title, FontFamily = Ui.Num, FontSize = 50, FontWeight = FontWeights.Light });
+        words.Children.Add(new TextBlock { Text = Ui.T(title), FontFamily = Ui.Num, FontSize = 50, FontWeight = FontWeights.Light });
         words.Children.Add(Ui.Text(text, 16, "Ink", 6));
         words.Children.Add(Ui.Text(state, 13.5, "Soft", 14));
         var g = new Grid { Children = { canvas, words } };
         var b = new Button { Margin = new Thickness(col == 0 ? 0 : 8, 0, col == 0 ? 8 : 0, 0), Cursor = Cursors.Hand };
-        System.Windows.Automation.AutomationProperties.SetName(b, title);
+        System.Windows.Automation.AutomationProperties.SetName(b, Ui.T(title));
         var tpl = new ControlTemplate(typeof(Button)); var bd = new FrameworkElementFactory(typeof(Border)); bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(20)); bd.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x0C, 255, 239, 232))); bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter))); tpl.VisualTree = bd; b.Template = tpl;
         b.Content = g; g.SizeChanged += (_, e) => g.Clip = new RectangleGeometry(new Rect(e.NewSize), 20, 20);
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.VerticalContentAlignment = VerticalAlignment.Stretch;

@@ -13,7 +13,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Installation de Helium")]
+[assembly: AssemblyTitle("Helium")]
 [assembly: AssemblyProduct("Helium")]
 
 static class Setup
@@ -22,6 +22,9 @@ static class Setup
     const string ListName = "fichiers.txt";
     /// Dossier d'essai : rien n'est alors ecrit hors de ce dossier et d'une cle HKCU jetable.
     public static string Test;
+    /// Francais si Windows l'est, anglais sinon.
+    public static bool French = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "fr";
+    public static string T(string fr, string en) { return French ? fr : en; }
 
     public static string Dir { get { return Test != null ? Path.Combine(Test, "Helium") : Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Helium"); } }
     public static string Exe { get { return Path.Combine(Dir, "Helium.exe"); } }
@@ -53,7 +56,7 @@ static class Setup
 
     public static void Install(bool desktop, Action<int> progress)
     {
-        if (!CloseHelium()) throw new ApplicationException("Helium est ouvert. Quitte-le depuis la zone de notification (clic droit, Quitter), puis réessaie.");
+        if (!CloseHelium()) throw new ApplicationException(T("Helium est ouvert. Quitte-le depuis la zone de notification (clic droit, Quitter), puis réessaie.", "Helium is open. Quit it from the notification area (right-click, Quit), then try again."));
         Directory.CreateDirectory(Dir);
         string list = Path.Combine(Dir, ListName);
         HashSet<string> old = new HashSet<string>(File.Exists(list) ? File.ReadAllLines(list).Where(Safe) : new string[0], StringComparer.OrdinalIgnoreCase);
@@ -69,7 +72,7 @@ static class Setup
             {
                 foreach (ZipArchiveEntry e in zip.Entries)
                 {
-                    if (!Safe(e.FullName)) throw new IOException("Archive invalide.");
+                    if (!Safe(e.FullName)) throw new IOException(T("Archive invalide.", "Invalid archive."));
                     names.Add(e.FullName);
                     using (Stream i = e.Open()) using (Stream o = File.Create(Path.Combine(Dir, e.FullName + ".nouveau")))
                     {
@@ -122,7 +125,7 @@ static class Setup
             foreach (string p in placed) TryDelete(p);
             foreach (string p in moved) File.Move(p + Aside, p);
             foreach (string n in names) TryDelete(Path.Combine(Dir, n + ".nouveau"));
-            if (e is IOException || e is UnauthorizedAccessException) throw new ApplicationException("Un fichier de Helium est utilisé par un autre programme. L'ancienne version est restée en place, réessaie dans un instant.");
+            if (e is IOException || e is UnauthorizedAccessException) throw new ApplicationException(T("Un fichier de Helium est utilisé par un autre programme. L'ancienne version est restée en place, réessaie dans un instant.", "A Helium file is in use by another program. The previous version is still in place. Try again in a moment."));
             throw;
         }
         foreach (string p in moved) TryDelete(p + Aside);
@@ -134,12 +137,12 @@ static class Setup
     {
         Directory.CreateDirectory(Path.GetDirectoryName(at));
         dynamic l = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"))).CreateShortcut(at);
-        l.TargetPath = Exe; l.WorkingDirectory = Dir; l.Description = "Optimiser et personnaliser Windows"; l.Save();
+        l.TargetPath = Exe; l.WorkingDirectory = Dir; l.Description = T("Optimiser et personnaliser Windows", "Optimize and customize Windows"); l.Save();
     }
 
     public static void Uninstall(bool undo)
     {
-        if (!CloseHelium()) throw new ApplicationException("Helium est ouvert. Quitte-le depuis la zone de notification (clic droit, Quitter), puis réessaie.");
+        if (!CloseHelium()) throw new ApplicationException(T("Helium est ouvert. Quitte-le depuis la zone de notification (clic droit, Quitter), puis réessaie.", "Helium is open. Quit it from the notification area (right-click, Quit), then try again."));
         if (Test == null && File.Exists(Exe))
         {
             ProcessStartInfo i = new ProcessStartInfo(Exe, "--uninstall" + (undo ? " undo" : ""));
@@ -147,7 +150,7 @@ static class Setup
             using (Process p = Process.Start(i))
             {
                 p.WaitForExit();
-                if (p.ExitCode != 0) throw new ApplicationException("Certains réglages n'ont pas pu être annulés, Helium reste donc installé. La liste est dans " + Path.Combine(Path.GetTempPath(), "helium-annulation.txt"));
+                if (p.ExitCode != 0) throw new ApplicationException(T("Certains réglages n'ont pas pu être annulés, Helium reste donc installé. La liste est dans ", "Some settings could not be undone, so Helium stays installed. The list is in ") + Path.Combine(Path.GetTempPath(), "helium-annulation.txt"));
             }
         }
         string list = Path.Combine(Dir, ListName), self = Path.GetFileName(Application.ExecutablePath);
@@ -180,6 +183,8 @@ class SetupForm : Form
     readonly bool update;
     bool done, busy;
 
+    static string T(string fr, string en) { return Setup.T(fr, en); }
+
     public SetupForm(bool remove, bool update)
     {
         // lance par Helium apres accord : installe tout de suite, puis rouvre Helium
@@ -188,19 +193,19 @@ class SetupForm : Form
         this.remove = remove;
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
-        Text = remove ? "Désinstallation de Helium" : "Installation de Helium";
+        Text = remove ? T("Désinstallation de Helium", "Uninstall Helium") : T("Installation de Helium", "Install Helium");
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ClientSize = new Size(480, 380); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         BackColor = Back; ForeColor = Ink; Font = new Font("Segoe UI", 10f); DoubleBuffered = true;
         string had = remove ? null : Setup.Installed;
         text.BackColor = Color.Transparent; text.ForeColor = Soft; text.SetBounds(40, 168, 400, 68);
-        text.Text = remove ? "Tes thèmes et préférences restent dans ton dossier AppData, pour le cas où tu reviendrais."
-            : had == null ? "Helium s'installe dans Program Files. Il ne change aucun réglage de Windows tant que tu ne le demandes pas."
-            : had == Setup.Version ? "La version " + had + " est déjà là. Tu peux la réinstaller, tes réglages restent."
-            : "Passage de la version " + had + " à la " + Setup.Version + ". Tes réglages restent.";
-        option.Text = remove ? "Remettre aussi Windows comme avant Helium" : "Mettre un raccourci sur le bureau";
+        text.Text = remove ? T("Tes thèmes et préférences restent dans ton dossier AppData, pour le cas où tu reviendrais.", "Your themes and preferences stay in your AppData folder, in case you come back.")
+            : had == null ? T("Helium s'installe dans Program Files. Il ne change aucun réglage de Windows tant que tu ne le demandes pas.", "Helium installs in Program Files. It does not change any Windows setting until you ask it to.")
+            : had == Setup.Version ? T("La version ", "Version ") + had + T(" est déjà là. Tu peux la réinstaller, tes réglages restent.", " is already here. You can reinstall it, your settings stay.")
+            : T("Passage de la version ", "Updating from version ") + had + T(" à la ", " to ") + Setup.Version + T(". Tes réglages restent.", ". Your settings stay.");
+        option.Text = remove ? T("Remettre aussi Windows comme avant Helium", "Also put Windows back as it was before Helium") : T("Mettre un raccourci sur le bureau", "Put a shortcut on the desktop");
         option.Checked = remove || had == null || Setup.HasDesktop; option.BackColor = Color.Transparent; option.SetBounds(40, 240, 400, 28);
-        go.Text = remove ? "Désinstaller" : had == null ? "Installer" : had == Setup.Version ? "Réinstaller" : "Mettre à jour";
+        go.Text = remove ? T("Désinstaller", "Uninstall") : had == null ? T("Installer", "Install") : had == Setup.Version ? T("Réinstaller", "Reinstall") : T("Mettre à jour", "Update");
         go.SetBounds(40, 296, 400, 46); go.BackColor = A; go.ForeColor = Dark; go.FlatStyle = FlatStyle.Flat; go.FlatAppearance.BorderSize = 0; go.Font = new Font("Segoe UI Semibold", 11.5f); go.Cursor = Cursors.Hand;
         go.Click += delegate { Go(); };
         Controls.AddRange(new Control[] { text, option, go });
@@ -247,7 +252,7 @@ class SetupForm : Form
             Close(); return;
         }
         bool opt = option.Checked; string label = go.Text, before = text.Text;
-        busy = true; go.Enabled = option.Enabled = false; go.Text = "En cours…"; go.BackColor = Color.FromArgb(70, 52, 48);
+        busy = true; go.Enabled = option.Enabled = false; go.Text = T("En cours…", "Working…"); go.BackColor = Color.FromArgb(70, 52, 48);
         if (!remove) { option.Visible = false; percent = 0; Invalidate(); }
         Thread t = new Thread(delegate()
         {
@@ -262,8 +267,8 @@ class SetupForm : Form
                     percent = -1; option.Visible = option.Enabled = true; go.Text = label; text.Text = before; Invalidate();
                     MessageBox.Show(this, error, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return;
                 }
-                done = true; option.Visible = false; go.Text = remove ? "Fermer" : "Ouvrir Helium";
-                text.Text = remove ? "Helium est désinstallé." + (opt ? " Windows a retrouvé ses réglages d'avant. Certains seront visibles après un redémarrage." : "") : "Helium est prêt. Tu le retrouves dans le menu Démarrer.";
+                done = true; option.Visible = false; go.Text = remove ? T("Fermer", "Close") : T("Ouvrir Helium", "Open Helium");
+                text.Text = remove ? T("Helium est désinstallé.", "Helium is uninstalled.") + (opt ? T(" Windows a retrouvé ses réglages d'avant. Certains seront visibles après un redémarrage.", " Windows has its previous settings back. Some will show after a restart.") : "") : T("Helium est prêt. Tu le retrouves dans le menu Démarrer.", "Helium is ready. You can find it in the Start menu.");
                 if (update) Go();
             });
         }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start();
@@ -288,6 +293,7 @@ static class Program
         {
             Setup.Test = Path.GetFullPath(a[1]);
             if (a.Length > 2 && a[2] == "/update") { Application.Run(new SetupForm(false, true)); return 0; }
+            if (a.Length > 3 && a[3] == "en") Setup.French = false;
             if (a.Length > 2) { new SetupForm(remove, false).Shot(a[2]); return 0; }
             try { if (remove) { Setup.Uninstall(false); Setup.RemoveSelf(); } else Setup.Install(true, delegate { }); return 0; }
             catch (Exception e) { File.WriteAllText(Path.Combine(Setup.Test, "erreur.txt"), e.ToString()); return 1; }

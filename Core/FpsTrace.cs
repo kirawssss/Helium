@@ -31,6 +31,16 @@ internal static unsafe class FpsTrace
     private static uint _pid;
     private static readonly List<long> Api = [], Kern = [];
 
+    // a whole measure, kept apart from the live reading
+    private static uint _benchPid;
+    private static readonly List<long> BenchApi = [], BenchKern = [];
+    /// <summary>0 only starts the tracing; a process starts a measure.</summary>
+    public static void BenchBegin(uint pid) { if (_session == 0) Start(); lock (Api) { BenchApi.Clear(); BenchKern.Clear(); _benchPid = pid; } }
+    public static string BenchEnd()
+    {
+        lock (Api) { _benchPid = 0; var r = Bench.Compute(BenchApi.Count > 100 ? BenchApi : BenchKern); BenchApi.Clear(); BenchKern.Clear(); return r; }
+    }
+
     private static byte[] Props()
     {
         var b = new byte[120 + 2 * 128];
@@ -90,9 +100,14 @@ internal static unsafe class FpsTrace
 
     private static void OnRecord(byte* r)
     {
-        if (*(uint*)(r + 12) != _pid) return;
-        var list = *(Guid*)(r + 24) == Kernel ? Kern : Api;
-        lock (Api) { list.Add(*(long*)(r + 16)); if (list.Count > 20000) list.RemoveRange(0, 10000); }
+        var from = *(uint*)(r + 12);
+        if (from == 0 || from != _pid && from != _benchPid) return;
+        var kern = *(Guid*)(r + 24) == Kernel; var list = kern ? Kern : Api;
+        lock (Api)
+        {
+            if (from == _benchPid) { var l = kern ? BenchKern : BenchApi; if (l.Count < 600_000) l.Add(*(long*)(r + 16)); }
+            if (from != _pid) return;
+            list.Add(*(long*)(r + 16)); if (list.Count > 20000) list.RemoveRange(0, 10000); }
     }
 
     /// <summary>"fps|1% low" over the last seconds, or "" while there is no frame.</summary>
@@ -128,6 +143,6 @@ internal static unsafe class FpsTrace
         if (_session == 0) return;
         fixed (byte* p = Props()) ControlTraceW(_session, Session, p, 1);
         if (_trace is not 0 and not ulong.MaxValue) CloseTrace(_trace);
-        _session = 0; _trace = 0; _pid = 0;
+        _session = 0; _trace = 0; _pid = 0; _benchPid = 0;
     }
 }

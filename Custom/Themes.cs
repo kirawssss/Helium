@@ -65,6 +65,22 @@ public static class Themes
         Refresh();
     }
 
+    /// <summary>The look exactly as it is now, whatever theme it comes from. The returned action puts it back.</summary>
+    public static Action Remember(bool wallpaper)
+    {
+        var vals = Touched().Select(x => (x.path, x.name, s: Reg.Snapshot(Scope.User, x.path, x.name))).ToList();
+        var mode = Modes.Select(n => (n, s: Reg.Get(Scope.User, ModeOrigin, n) as string)).ToList();
+        var origin = HasOrigin; var walls = wallpaper ? Wallpaper.Get().ToList() : [];
+        return () =>
+        {
+            foreach (var (p, n, s) in vals) Reg.Restore(Scope.User, p, n, s);
+            foreach (var (n, s) in mode) if (s != null) Reg.Set(Scope.User, ModeOrigin, n, s, RegistryValueKind.String);
+            foreach (var (mon, file) in walls) if (File.Exists(file)) Wallpaper.Set(mon, file);
+            if (!origin) Reg.DeleteTree(Scope.User, Origin);
+            Refresh();
+        };
+    }
+
     private const string ModeOrigin = @"Software\Helium\Origin\Mode";
     private static readonly string[] Modes = ["AppsUseLightTheme", "SystemUsesLightTheme"];
     public static bool HasModeOrigin { get { using var k = Reg.Open(Scope.User, ModeOrigin); return k != null; } }

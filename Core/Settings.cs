@@ -51,8 +51,19 @@ public sealed class Theme
     public string[] Glow { get; set; } = ["#120D10", "#FF9E7A", "#C96BA8"];
 }
 
+/// <summary>What one press of "Tout optimiser" changed, to undo it as a whole later.</summary>
+public sealed class Batch { public DateTime When { get; set; } public List<string> Ids { get; set; } = []; }
+
+/// <summary>Session settings of one game, in place of the common ones.</summary>
+public sealed class GameProfile { public string Plan { get; set; } = ""; public List<string> Close { get; set; } = []; }
+
 public sealed class Settings
 {
+    /// <summary>"fr", "en", or empty to follow Windows.</summary>
+    public string Language { get; set; } = "";
+    public List<Batch> Batches { get; set; } = [];
+    public Dictionary<string, GameProfile> Profiles { get; set; } = [];
+    public List<BenchRun> Runs { get; set; } = [];
     public bool Autostart { get; set; }
     public bool AutoUpdate { get; set; } = true;
     /// <summary>Version that ran last, to say once that an update went through.</summary>

@@ -19,13 +19,13 @@ internal sealed class ThemesPage : Page
     {
         var s = Settings.Current;
         var tools = Ui.Across(
-            Ui.Btn("Créer un thème", () => Edit(Themes.Capture("Mon thème"), null), "Primary"),
+            Ui.Btn("Créer un thème", () => Edit(Themes.Capture(Ui.T("Mon thème")), null), "Primary"),
             Ui.Btn("Importer…", () =>
             {
-                var d = new Microsoft.Win32.OpenFileDialog { Filter = "Thème Helium|*.helium" };
+                var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Thème Helium") + "|*.helium" };
                 if (d.ShowDialog() == true) { s.Themes.Add(Themes.Import(d.FileName)); Settings.Save(); Again(); }
             }));
-        if (Themes.HasOrigin) tools.Children.Add(Spaced(Ui.Btn("Revenir à mon Windows d'avant", () => { Themes.RestoreOrigin(); Again(); })));
+        if (Themes.HasOrigin) tools.Children.Add(Spaced(Ui.Btn("Revenir à mon Windows d'avant", () => { Shell.Current?.EndTrial(false); Themes.RestoreOrigin(); Again(); })));
         Add(tools, 20);
 
         if (s.Themes.Count > 0) { Add(Ui.Head("Les tiens")); Add(Gallery(s.Themes, true)); Add(Ui.Head("Gaz rares")); } else Add(new Border { Height = 22 });
@@ -55,20 +55,20 @@ internal sealed class ThemesPage : Page
         foreach (var t in l)
         {
             var card = new StackPanel { Width = 200, Margin = new Thickness(0, 0, 16, 20) };
-            var b = new Button { Padding = new Thickness(0), Height = 122, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = Mini(t), ToolTip = "Appliquer " + t.Name };
-            System.Windows.Automation.AutomationProperties.SetName(b, "Appliquer le thème " + t.Name);
+            var b = new Button { Padding = new Thickness(0), Height = 122, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = Mini(t), ToolTip = Ui.T("Appliquer " + t.Name) };
+            System.Windows.Automation.AutomationProperties.SetName(b, Ui.T("Appliquer le thème " + t.Name));
             b.Click += async (_, _) =>
             {
-                b.IsEnabled = false;
+                b.IsEnabled = false; Shell.Current?.EndTrial(false);
                 if (await Ui.Guard(() => { Themes.Apply(t, Settings.Current.ThemeWallpaper); return Task.CompletedTask; })) { Again(); Shell.Current?.Toast($"Thème {t.Name} appliqué."); }
                 b.IsEnabled = true;
             };
             card.Children.Add(b);
             var line = new DockPanel { Margin = new Thickness(3, 7, 0, 0) };
-            var more = new Button { Style = (Style)Application.Current.Resources["Chrome"], Content = "\uE712", FontSize = 14, Width = 32, Height = 26, ToolTip = "Options du thème" };
-            System.Windows.Automation.AutomationProperties.SetName(more, "Options de " + t.Name);
+            var more = new Button { Style = (Style)Application.Current.Resources["Chrome"], Content = "\uE712", FontSize = 14, Width = 32, Height = 26, ToolTip = Ui.T("Essayer, modifier, exporter") };
+            System.Windows.Automation.AutomationProperties.SetName(more, Ui.T("Options de " + t.Name));
             more.Click += (_, _) => Menu(t, mine, more); DockPanel.SetDock(more, Dock.Right); line.Children.Add(more);
-            line.Children.Add(new TextBlock { Text = t.Name, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            line.Children.Add(new TextBlock { Text = Ui.T(t.Name), FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             card.Children.Add(line); w.Children.Add(card);
         }
         return w;
@@ -77,8 +77,15 @@ internal sealed class ThemesPage : Page
     {
         var p = new System.Windows.Controls.Primitives.Popup { PlacementTarget = at, StaysOpen = false, AllowsTransparency = true };
         var s = new StackPanel(); void I(string n, Action a) { var b = Ui.Btn(n, () => { p.IsOpen = false; a(); }, "Quiet"); b.HorizontalContentAlignment = HorizontalAlignment.Left; s.Children.Add(b); }
+        I("Essayer 15 secondes", () =>
+        {
+            Shell.Current!.EndTrial(false);
+            var wall = Settings.Current.ThemeWallpaper; var back = Themes.Remember(wall);
+            try { Themes.Apply(t, wall); } catch { back(); throw; }
+            Shell.Current.Trial(t.Name, 15, back);
+        });
         I(mine ? "Modifier" : "Modifier une copie", () => Edit(t, mine ? t : null));
-        I("Exporter…", () => { var d = new Microsoft.Win32.SaveFileDialog { Filter = "Thème Helium|*.helium", FileName = t.Name + ".helium" }; if (d.ShowDialog() == true) { Themes.Export(t, d.FileName); Shell.Current?.Toast("Thème exporté."); } });
+        I("Exporter…", () => { var d = new Microsoft.Win32.SaveFileDialog { Filter = Ui.T("Thème Helium") + "|*.helium", FileName = t.Name + ".helium" }; if (d.ShowDialog() == true) { Themes.Export(t, d.FileName); Shell.Current?.Toast("Thème exporté."); } });
         if (mine) I("Supprimer", () => { Settings.Current.Themes.Remove(t); Settings.Save(); Again(); });
         p.Child = new Border { Child = s, Background = Ui.Res("Pop"), BorderBrush = Ui.Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(5), MinWidth = 170 };
         p.IsOpen = true;
@@ -103,7 +110,7 @@ internal sealed class ThemesPage : Page
 
     private static async void Edit(Theme from, Theme? replace)
     {
-        var t = new Theme { Name = replace != null ? from.Name : from.Name == "Mon thème" ? from.Name : from.Name + " bis", Accent = from.Accent, DarkApps = from.DarkApps, DarkSystem = from.DarkSystem, Transparency = from.Transparency, AccentOnBar = from.AccentOnBar, AccentOnTitles = from.AccentOnTitles, Glow = [.. from.Glow] };
+        var t = new Theme { Name = replace != null ? from.Name : from.Name == Ui.T("Mon thème") ? from.Name : Ui.T(from.Name) + (Lang.En ? " copy" : " bis"), Accent = from.Accent, DarkApps = from.DarkApps, DarkSystem = from.DarkSystem, Transparency = from.Transparency, AccentOnBar = from.AccentOnBar, AccentOnTitles = from.AccentOnTitles, Glow = [.. from.Glow] };
         var view = new ContentControl { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) };
         void P() => view.Content = Mini(t); P();
         var name = new TextBox { Text = t.Name, Width = 190, MaxLength = 40 }; name.TextChanged += (_, _) => t.Name = name.Text;
@@ -117,7 +124,7 @@ internal sealed class ThemesPage : Page
             S("Accent sur la barre des tâches", t.AccentOnBar, v => t.AccentOnBar = v),
             S("Accent sur les barres de titre", t.AccentOnTitles, v => t.AccentOnTitles = v)) } };
         if (!await Shell.Current!.Ask(replace != null ? "Modifier le thème" : "Nouveau thème", p, "Enregistrer")) return;
-        if (string.IsNullOrWhiteSpace(t.Name)) t.Name = "Sans nom";
+        if (string.IsNullOrWhiteSpace(t.Name)) t.Name = Ui.T("Sans nom");
         var l = Settings.Current.Themes; var i = replace == null ? -1 : l.IndexOf(replace);
         if (i >= 0) l[i] = t; else l.Add(t);
         Settings.Save(); Again();
@@ -153,7 +160,7 @@ internal sealed class ZonesPage : Page
     {
         var s = Settings.Current;
         var note = Ui.Text("", 13, "Soft", 10);
-        void Say() => note.Text = s.Zones && Zones.RefusedKeys > 0 ? $"{Zones.RefusedKeys} raccourcis clavier sont déjà pris par une autre application. Le glisser avec Maj fonctionne." : "";
+        void Say() => note.Text = Ui.T(s.Zones && Zones.RefusedKeys > 0 ? $"{Zones.RefusedKeys} raccourcis clavier sont déjà pris par une autre application. Le glisser avec Maj fonctionne." : "");
         Add(Ui.List(
             Ui.Row("Activer les zones", "Helium doit rester ouvert.", Ui.Switch(s.Zones, v => { s.Zones = v; Settings.Save(); Zones.Update(); Say(); })),
             Ui.Row("Espace entre les fenêtres", "", Ui.Slide(0, 40, s.ZoneGap, 2, v => $"{v:0} px", v => { s.ZoneGap = (int)v; Settings.Save(); }))), 22);
@@ -169,7 +176,7 @@ internal sealed class ZonesPage : Page
             foreach (var l in Zones.Layouts)
             {
                 var r = new RadioButton { GroupName = "z" + n, IsChecked = l.Id == cur.Id, Style = Tile(), Margin = new Thickness(0, 0, 12, 12), Content = Draw(l, tall) };
-                System.Windows.Automation.AutomationProperties.SetName(r, l.Name);
+                System.Windows.Automation.AutomationProperties.SetName(r, Ui.T(l.Name));
                 r.Checked += (_, _) => { s.ZoneLayouts[sc.DeviceName] = l.Id; Settings.Save(); };
                 wrap.Children.Add(r);
             }
@@ -199,7 +206,7 @@ internal sealed class ZonesPage : Page
             g.Children.Add(new TextBlock { Text = i.ToString(), Foreground = Ui.Res("Ink"), FontFamily = Ui.Num, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             Canvas.SetLeft(g, a.X * w + 1.5); Canvas.SetTop(g, a.Y * h + 1.5); c.Children.Add(g);
         }
-        return new StackPanel { Width = 130, Children = { c, new TextBlock { Text = l.Name, FontSize = 12.5, Foreground = Ui.Res("Ink"), Margin = new Thickness(0, 9, 0, 0), HorizontalAlignment = HorizontalAlignment.Center } } };
+        return new StackPanel { Width = 130, Children = { c, new TextBlock { Text = Ui.T(l.Name), FontSize = 12.5, Foreground = Ui.Res("Ink"), Margin = new Thickness(0, 9, 0, 0), HorizontalAlignment = HorizontalAlignment.Center } } };
     }
 }
 
@@ -215,7 +222,7 @@ internal sealed class DetailsPage : Page
             Ui.Row("Jeu de curseurs", names.Contains(Cursors.Current) ? "" : "Tes curseurs actuels ne correspondent à aucun jeu connu.", Ui.Choice(names, names.IndexOf(Cursors.Current), i => Cursors.Apply(cur[i].name, cur[i].files))),
             Ui.Row("Importer un dossier", "Un dossier de fichiers .cur ou .ani. Helium reconnaît les rôles d'après leurs noms.", Ui.Btn("Choisir…", () =>
             {
-                var d = new Microsoft.Win32.OpenFolderDialog { Title = "Dossier de curseurs" };
+                var d = new Microsoft.Win32.OpenFolderDialog { Title = Ui.T("Dossier de curseurs") };
                 if (d.ShowDialog() != true) return;
                 var n = Cursors.Import(d.FolderName); Cursors.Apply(n, Cursors.Match(System.IO.Path.Combine(Cursors.Dir, n))); Again(); Shell.Current?.Toast($"Curseurs « {n} » appliqués.");
             }))
@@ -253,7 +260,7 @@ internal sealed class OverlayPage : Page
         void P() { var r = new Readout(c); r.Show(new Sample(38, 52, 16.6, 32, 91, 64, 5.8), "144|112"); prev.Content = r; }
         void Save() { Settings.Save(); P(); Overlays.Update(); }
         P();
-        CheckBox K(string n, bool v, Action<bool> a) { var k = new CheckBox { Content = n, IsChecked = v, Margin = new Thickness(0, 5, 24, 5), MinWidth = 150 }; RoutedEventHandler f = (_, _) => { a(k.IsChecked == true); Save(); }; k.Checked += f; k.Unchecked += f; return k; }
+        CheckBox K(string n, bool v, Action<bool> a) { var k = new CheckBox { Content = Ui.T(n), IsChecked = v, Margin = new Thickness(0, 5, 24, 5), MinWidth = 150 }; RoutedEventHandler f = (_, _) => { a(k.IsChecked == true); Save(); }; k.Checked += f; k.Unchecked += f; return k; }
         var items = new WrapPanel { Margin = new Thickness(18, 10, 18, 10) };
         if (game) { items.Children.Add(K("Images par seconde", c.Fps, v => c.Fps = v)); items.Children.Add(K("1 % les plus basses", c.Low, v => c.Low = v)); }
         foreach (var k in new[] { K("Carte graphique", c.Gpu, v => c.Gpu = v), K("Température GPU", c.GpuTemp, v => c.GpuTemp = v), K("Mémoire vidéo", c.Vram, v => c.Vram = v), K("Processeur", c.Cpu, v => c.Cpu = v), K("Mémoire", c.Ram, v => c.Ram = v), K("Heure", c.Clock, v => c.Clock = v) }) items.Children.Add(k);
@@ -275,7 +282,9 @@ internal sealed class AppPage : Page
     public AppPage() : base("Réglages de Helium")
     {
         var s = Settings.Current;
+        int lang = s.Language == "fr" ? 1 : s.Language == "en" ? 2 : 0;
         Add(Ui.List(
+            Ui.Row("Langue", "", Ui.Choice(["Celle de Windows", "Français", "English"], lang, i => { s.Language = i == 1 ? "fr" : i == 2 ? "en" : ""; Settings.Save(); Dispatcher.InvokeAsync(App.Relang); })),
             Ui.Row("Démarrer avec Windows", "Discrètement, dans la zone de notification.", Ui.Switch(s.Autostart, v => { App.Autostart(v); s.Autostart = v; Settings.Save(); })),
             Ui.Row("Quitter Helium", "Fermer la fenêtre le laisse dans la zone de notification tant qu'une fonction en a besoin.", Ui.Btn("Quitter", () => App.Quit()))), 22);
         Add(Ui.Head("Mises à jour"));
@@ -285,7 +294,7 @@ internal sealed class AppPage : Page
             if (Updater.Available != null) { await Shell.Current!.OfferUpdate(); return; }
             Update? found;
             try { found = await Updater.Check(); } catch (Exception e) when (e is System.Net.Http.HttpRequestException or OperationCanceledException) { throw new InvalidOperationException("GitHub ne répond pas. Vérifie ta connexion et réessaie."); }
-            if (found != null) await Shell.Current!.OfferUpdate(); else Ui.RowText(row).Text = "Helium est à jour.";
+            if (found != null) await Shell.Current!.OfferUpdate(); else Ui.RowText(row).Text = Ui.T("Helium est à jour.");
         }));
         Add(Ui.List(row, Ui.Row("Chercher automatiquement", "Helium interroge GitHub sans rien envoyer sur toi. Rien ne s'installe sans ton accord.", Ui.Switch(s.AutoUpdate, v => { s.AutoUpdate = v; Settings.Save(); }))));
     }

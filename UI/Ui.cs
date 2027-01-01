@@ -14,15 +14,17 @@ internal static class Ui
 {
     public static readonly FontFamily Num = new("Bahnschrift, Segoe UI");
     public static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    public static System.Globalization.CultureInfo Culture => Lang.Culture;
+    public static string T(string s) => Lang.T(s);
     public static Brush Res(string k) => (Brush)Application.Current.Resources[k];
 
     public static TextBlock Text(string s, double size = 14, string brush = "Ink", double top = 0, bool bold = false) =>
-        new() { Text = s, FontSize = size, Foreground = Res(brush), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 0), FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal };
+        new() { Text = T(s), FontSize = size, Foreground = Res(brush), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 0), FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal };
     public static TextBlock Icon(string g, double size = 16, string? key = null) { var t = new TextBlock { Text = g, FontFamily = Icons, FontSize = size, VerticalAlignment = VerticalAlignment.Center, Foreground = Res("Soft") }; if (key != null) t.SetResourceReference(TextBlock.ForegroundProperty, key); return t; }
 
     public static Button Btn(string s, Func<Task> act, string style = "")
     {
-        var b = new Button { Content = s, VerticalAlignment = VerticalAlignment.Center };
+        var b = new Button { Content = T(s), VerticalAlignment = VerticalAlignment.Center };
         if (style != "") b.Style = (Style)Application.Current.Resources[style];
         b.Click += async (_, _) => { b.IsEnabled = false; try { await Guard(act); } finally { b.IsEnabled = true; } };
         return b;
@@ -45,7 +47,7 @@ internal static class Ui
 
     public static Border Chip(string s, bool strong = false)
     {
-        var t = new TextBlock { Text = s, FontSize = 11.5, Foreground = Res("Soft") };
+        var t = new TextBlock { Text = T(s), FontSize = 11.5, Foreground = Res("Soft") };
         if (strong) t.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
         return new Border { Child = t, CornerRadius = new CornerRadius(5), Background = Res("Panel"), Padding = new Thickness(7, 2, 7, 3), Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     }
@@ -60,7 +62,7 @@ internal static class Ui
         if (text != "") left.Children.Add(Text(text, 13, "Soft", 3));
         left.MaxWidth = 640; left.HorizontalAlignment = HorizontalAlignment.Left;
         g.Children.Add(left);
-        if (right != null) { if (right is FrameworkElement f) f.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(right, 1); g.Children.Add(right); if (right is Control ctl) System.Windows.Automation.AutomationProperties.SetName(ctl, ctl is Button { Content: string verb } ? $"{verb} : {title}" : title); }
+        if (right != null) { if (right is FrameworkElement f) f.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(right, 1); g.Children.Add(right); if (right is Control ctl) System.Windows.Automation.AutomationProperties.SetName(ctl, ctl is Button { Content: string verb } ? T($"{verb} : {title}") : T(title)); }
         return g;
     }
     public static TextBlock RowText(Grid row) => ((StackPanel)row.Children[0]).Children.OfType<TextBlock>().Last();
@@ -73,7 +75,7 @@ internal static class Ui
         return new Border { Child = p, Background = Res("Panel"), CornerRadius = new CornerRadius(14) };
     }
     public static Border List(params UIElement[] rows) => List((IEnumerable<UIElement>)rows);
-    public static TextBlock Head(string s) => new() { Text = s, FontFamily = Num, FontSize = 19, Foreground = Res("Ink"), Margin = new Thickness(2, 30, 0, 11) };
+    public static TextBlock Head(string s) => new() { Text = T(s), FontFamily = Num, FontSize = 19, Foreground = Res("Ink"), Margin = new Thickness(2, 30, 0, 11) };
 
     public static CheckBox Switch(bool on, Func<bool, Task> act)
     {
@@ -94,7 +96,7 @@ internal static class Ui
 
     public static ComboBox Choice(IEnumerable<string> items, int sel, Func<int, Task> act)
     {
-        var c = new ComboBox { ItemsSource = items.ToList(), SelectedIndex = sel };
+        var c = new ComboBox { ItemsSource = items.Select(T).ToList(), SelectedIndex = sel };
         bool quiet = false; int last = sel;
         c.SelectionChanged += async (_, _) =>
         {
@@ -109,17 +111,17 @@ internal static class Ui
 
     public static StackPanel Slide(double min, double max, double v, double step, Func<double, string> fmt, Action<double> act)
     {
-        var t = new TextBlock { Text = fmt(v), FontFamily = Num, FontSize = 14, Foreground = Res("Ink"), Width = 58, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = T(fmt(v)), FontFamily = Num, FontSize = 14, Foreground = Res("Ink"), Width = 58, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         var s = new Slider { Minimum = min, Maximum = max, Value = v, SmallChange = step, LargeChange = step * 5, TickFrequency = step, IsSnapToTickEnabled = true };
-        s.ValueChanged += (_, e) => { t.Text = fmt(e.NewValue); act(e.NewValue); };
+        s.ValueChanged += (_, e) => { t.Text = T(fmt(e.NewValue)); act(e.NewValue); };
         return Across(s, t);
     }
 
     /// <summary>Hex field with a swatch that opens the color picker of Windows.</summary>
     public static StackPanel ColorField(string hex, Action<string> act)
     {
-        var sw = new Button { Width = 34, Height = 34, Background = new SolidColorBrush(Custom.Hue.Parse(hex)), ToolTip = "Choisir une couleur" };
-        System.Windows.Automation.AutomationProperties.SetName(sw, "Choisir une couleur");
+        var sw = new Button { Width = 34, Height = 34, Background = new SolidColorBrush(Custom.Hue.Parse(hex)), ToolTip = T("Choisir une couleur") };
+        System.Windows.Automation.AutomationProperties.SetName(sw, T("Choisir une couleur"));
         var tb = new TextBox { Text = hex, Width = 96, FontFamily = Num };
         void Set(string h) { sw.Background = new SolidColorBrush(Custom.Hue.Parse(h)); act(h); }
         tb.LostKeyboardFocus += (_, _) => { if (Custom.Hue.TryParse(tb.Text, out var c)) { tb.Text = Custom.Hue.Hex(c); Set(tb.Text); } else tb.Text = hex; };

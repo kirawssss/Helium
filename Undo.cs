@@ -14,6 +14,7 @@ internal static class Undo
         // The administrator who approved may be another account: act on the hive of the person at the screen.
         Native.GetWindowThreadProcessId(Native.GetShellWindow(), out var pid);
         Reg.UserSid = pid == 0 ? null : Worker.SidOf(pid);
+        Lang.Use("");
         if (undo)
         {
             var bad = All();
@@ -21,7 +22,7 @@ internal static class Undo
             Try("DNS", Dns.RestoreAbsent, bad);
             if (bad.Count > 0)
             {
-                try { File.WriteAllLines(Path.Combine(Path.GetTempPath(), "helium-annulation.txt"), bad); } catch (IOException) { }
+                try { File.WriteAllLines(Path.Combine(Path.GetTempPath(), "helium-annulation.txt"), bad.Select(Lang.T)); } catch (IOException) { }
                 return 10;
             }
             if (!Others()) Reg.DeleteTree(Scope.Machine, @"Software\Helium");

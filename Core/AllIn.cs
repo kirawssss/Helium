@@ -11,6 +11,9 @@ public static class AllIn
     public sealed record Plan(List<Tweak> Tweaks, List<CleanItem> Clean, long Bytes) { public bool Empty => Tweaks.Count == 0 && Clean.Count == 0; }
     public sealed record Result(List<Tweak> Done, long Freed, List<string> Errors, Restart Restart);
 
+    /// <summary>What is left to undo from that press: not what was undone since, nor what was put back by hand afterwards.</summary>
+    public static List<Tweak> Remaining(Batch b, IEnumerable<Change> history) => history.Where(c => b.Ids.Contains(c.Tweak.Id) && c.When.ToUniversalTime() <= b.When).Select(c => c.Tweak).ToList();
+
     public static async Task<Plan> Look()
     {
         var todo = await Task.Run(() => Catalog.All.Where(t => t is { World: World.Optimize, Recommended: true, Expert: false } && t.Available && !t.IsOn).ToList());

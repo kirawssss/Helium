@@ -32,7 +32,7 @@ public sealed class App : Application
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, Obj("Show"));
         using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Obj("Quit")); // set by the installer
         if (!first) { show.Set(); return 0; }
-        Settings.Load();
+        Settings.Load(); Lang.Use(Settings.Current.Language);
         var app = New();
         app.DispatcherUnhandledException += (_, e) =>
         {
@@ -66,18 +66,33 @@ public sealed class App : Application
         return app;
     }
 
+    private static bool _relang;
+    /// <summary>Everything on screen is built with its texts, so a new language means a new window, at the same place.</summary>
+    public static void Relang()
+    {
+        Lang.Use(Settings.Current.Language);
+        _tray?.Dispose(); Tray(); Custom.Overlays.Update();
+        if (Shell.Current is not { } old) return;
+        _relang = true;
+        try { OpenWindow(new Shell { WindowStartupLocation = WindowStartupLocation.Manual, Left = old.RestoreBounds.Left, Top = old.RestoreBounds.Top, Width = old.RestoreBounds.Width, Height = old.RestoreBounds.Height, WindowState = old.WindowState }); Shell.Current.ShowAppPage(); old.Close(); }
+        finally { _relang = false; }
+    }
+
     private static void OpenWindow()
     {
         if (Shell.Current is { } s) { if (s.WindowState == WindowState.Minimized) s.WindowState = WindowState.Normal; s.Activate(); return; }
-        var w = new Shell();
-        w.Closed += (_, _) => { if (!_quitting && !Custom.Background.Needed && !Settings.Current.Autostart) Quit(); };
+        OpenWindow(new Shell());
+    }
+    private static void OpenWindow(Shell w)
+    {
+        w.Closed += (_, _) => { if (!_quitting && !_relang && !Custom.Background.Needed && !Settings.Current.Autostart) Quit(); };
         w.Show(); w.Activate();
     }
     private static void Tray()
     {
         var res = GetResourceStream(new Uri("pack://application:,,,/Helium;component/res/helium.ico"))!;
         _tray = new() { Text = "Helium", Icon = new System.Drawing.Icon(res.Stream), Visible = true, ContextMenuStrip = new() };
-        void I(string n, Action act) => _tray!.ContextMenuStrip!.Items.Add(n, null, (_, _) => act());
+        void I(string n, Action act) => _tray!.ContextMenuStrip!.Items.Add(Ui.T(n), null, (_, _) => act());
         var menu = _tray.ContextMenuStrip!;
         I("Optimiser", () => { OpenWindow(); Shell.Current!.Go(World.Optimize); });
         I("Personnaliser", () => { OpenWindow(); Shell.Current!.Go(World.Customize); });
@@ -93,7 +108,7 @@ public sealed class App : Application
     {
         if (Shell.Current != null || Updater.Available is not { } u || u.Version == _told || _tray == null) return;
         _told = u.Version;
-        _tray.ShowBalloonTip(8000, "Helium", $"La version {u.Version} est disponible.", System.Windows.Forms.ToolTipIcon.None);
+        _tray.ShowBalloonTip(8000, "Helium", Ui.T($"La version {u.Version} est disponible."), System.Windows.Forms.ToolTipIcon.None);
     }
     public static void Quit() { _quitting = true; Shell.Current?.Close(); Current.Shutdown(); }
     private static bool _clean;

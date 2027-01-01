@@ -12,7 +12,7 @@ public static class Background
     private static bool? _dark;
     private static IntPtr _bar;
 
-    public static bool Needed { get { var s = Settings.Current; return s.GameMode || s.GameOverlay.Enabled || s.DeskOverlay.Enabled || s.Windows.Enabled || s.Zones || s.DarkSchedule || s.TaskbarOpacity < 100; } }
+    public static bool Needed { get { var s = Settings.Current; return s.GameMode || s.GameOverlay.Enabled || s.DeskOverlay.Enabled || s.Windows.Enabled || s.Zones || s.DarkSchedule || s.TaskbarOpacity < 100 || Bench.State != Bench.Step.Idle; } }
 
     public static void Start()
     {

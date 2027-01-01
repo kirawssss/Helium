@@ -1,5 +1,7 @@
 # Helium
 
+[English](README.en.md)
+
 Optimise et personnalise Windows, avec deux côtés bien séparés. Chaque réglage est expliqué, et Helium garde la valeur d'origine pour la remettre quand tu l'éteins.
 
 ![Accueil : Optimiser d'un côté, Personnaliser de l'autre](docs/accueil.png)
@@ -9,7 +11,7 @@ Optimise et personnalise Windows, avec deux côtés bien séparés. Chaque régl
 1. Télécharge `Helium-Setup.exe` dans la [dernière version](https://github.com/kirawssss/Helium/releases/latest).
 2. Lance-le et accepte l'autorisation de Windows.
 
-Il faut Windows 10 (version 2004 ou plus récente) ou Windows 11, en 64 bits. Tout est inclus, .NET compris.
+Il faut Windows 10 (version 2004 ou plus récente) ou Windows 11, en 64 bits. Tout est inclus, .NET compris. Helium parle français et anglais, selon la langue de Windows ou ton choix.
 
 L'installeur n'est pas signé : Windows peut afficher « Éditeur inconnu » ou un avertissement SmartScreen. GitHub affiche l'empreinte SHA-256 du fichier à côté du téléchargement, si tu veux le vérifier.
 
@@ -21,13 +23,14 @@ Pour désinstaller, passe par les Paramètres de Windows. Une case remet les ré
 
 ![Réglages](docs/reglages.png)
 
-- **Tout optimiser** : un seul bouton pour les réglages conseillés et le nettoyage sans risque, avec une seule autorisation. Les réglages s'annulent ensuite d'un clic.
+- **Tout optimiser** : un seul bouton pour les réglages conseillés et le nettoyage sans risque, avec une seule autorisation. Les réglages s'annulent ensuite d'un clic, même des jours après, depuis l'historique.
 - **Réglages** : confidentialité, réactivité, jeux, services et alimentation. Ceux qui conviennent à presque tout le monde sont marqués « Conseillé ».
 - **Démarrage** : coupe les applications qui se lancent avec Windows.
 - **Nettoyage** : fichiers temporaires, rapports d'erreur, caches. Tu vois la taille avant de supprimer.
 - **Applications** : retire les applications préinstallées.
 - **Réseau** : mesure plusieurs serveurs DNS depuis ton PC avant d'en changer.
-- **Session de jeu** : change le mode d'alimentation et ferme les applications de ton choix pendant que tu joues. À la fin, le mode d'alimentation revient et les applications peuvent se rouvrir.
+- **Session de jeu** : change le mode d'alimentation et ferme les applications de ton choix pendant que tu joues. À la fin, le mode d'alimentation revient et les applications peuvent se rouvrir. Chaque jeu peut avoir son propre profil.
+- **Avant / après** : mesure tes images par seconde pendant une minute avant et après un changement, et dit si l'écart est réel ou s'il se confond avec les variations normales.
 - **Expert** : des réglages qui échangent de la sécurité ou de la stabilité contre un gain souvent faible. Ils sont à part, avec le risque écrit dessus.
 
 Helium refuse les réglages sans effet réel (nettoyer le registre, vider la mémoire, couper SysMain…) et explique pourquoi dans l'application. Il ne désactive jamais Defender ni Windows Update.
@@ -36,7 +39,7 @@ Helium refuse les réglages sans effet réel (nettoyer le registre, vider la mé
 
 ![Thèmes](docs/themes.png)
 
-- **Thèmes** : huit thèmes fournis, les tiens à créer, importer ou exporter, et le passage automatique du clair au sombre.
+- **Thèmes** : huit thèmes fournis, les tiens à créer, importer ou exporter, un essai de 15 secondes avec retour automatique, et le passage automatique du clair au sombre.
 - **Barre et menus** : barre des tâches, menu Démarrer, clic droit, Explorateur et bureau.
 - **Fenêtres** : contours colorés et forme des coins.
 - **Zones** : range tes fenêtres en les déplaçant avec Maj, ou avec Ctrl + Alt + un chiffre du pavé numérique. Chaque écran a sa disposition.
@@ -80,6 +83,7 @@ Pour lancer les tests, sur une copie jetable du registre :
 | `Core/` | Réglages, sauvegardes, processus administrateur, nettoyage, mesures, mises à jour |
 | `Custom/` | Thèmes, fenêtres, zones, overlay |
 | `UI/` | Fenêtre et pages |
+| `res/en.txt` | Textes anglais |
 | `installer/` | Installeur et désinstalleur |
 
 ## Licence

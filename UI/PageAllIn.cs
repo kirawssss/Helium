@@ -46,9 +46,9 @@ internal sealed class AllInPage : Page
         var clean = p.Clean.Count > 0;
         var rows = new List<UIElement>();
         if (p.Tweaks.Count > 0)
-            rows.Add(Ui.Row(p.Tweaks.Count == 1 ? "1 réglage conseillé" : $"{p.Tweaks.Count} réglages conseillés", string.Join(", ", p.Tweaks.GroupBy(t => t.Group).Select(g => $"{g.Key} ({g.Count()})")) + ". Tu pourras tout annuler.", Ui.Btn("Voir la liste", () => Shell.Current?.Go(World.Optimize, "reglages"))));
+            rows.Add(Ui.Row(p.Tweaks.Count == 1 ? "1 réglage conseillé" : $"{p.Tweaks.Count} réglages conseillés", string.Join(", ", p.Tweaks.GroupBy(t => t.Group).Select(g => $"{Ui.T(g.Key)} ({g.Count()})")) + ". Tu pourras tout annuler.", Ui.Btn("Voir la liste", () => Shell.Current?.Go(World.Optimize, "reglages"))));
         if (clean)
-            rows.Add(Ui.Row(p.Bytes > 0 ? $"Nettoyage : {Cleaner.Size(p.Bytes)}" : "Nettoyage", string.Join(", ", p.Clean.Select((c, i) => i == 0 ? c.Title : char.ToLower(c.Title[0]) + c.Title[1..])) + ". Ces fichiers sont supprimés pour de bon, tes documents ne sont pas touchés.", Ui.Switch(true, v => { clean = v; })));
+            rows.Add(Ui.Row(p.Bytes > 0 ? $"Nettoyage : {Cleaner.Size(p.Bytes)}" : "Nettoyage", string.Join(", ", p.Clean.Select(c => Ui.T(c.Title)).Select((c, i) => i == 0 || Lang.En ? c : char.ToLower(c[0]) + c[1..])) + ". Ces fichiers sont supprimés pour de bon, tes documents ne sont pas touchés.", Ui.Switch(true, v => { clean = v; })));
         _zone.Children.Add(Ui.List(rows));
         var go = Ui.Btn("Tout optimiser", async () =>
         {
@@ -87,11 +87,12 @@ internal sealed class AllInPage : Page
             {
                 r = await AllIn.Run(plan, apply, clean, (at, total, title) =>
                 {
-                    n.Text = $"{at * 100 / total} %"; what.Text = title;
+                    n.Text = Ui.T($"{at * 100 / total} %"); what.Text = Ui.T(title);
                     left.Width = new GridLength(at, GridUnitType.Star); right.Width = new GridLength(total - at, GridUnitType.Star);
                 });
             }
             catch { Offer(plan); throw; }
+            if (r.Done.Count > 0) { var s = Settings.Current; s.Batches = [new() { When = DateTime.UtcNow, Ids = r.Done.Select(t => t.Id).ToList() }, .. s.Batches.Take(9)]; Settings.Save(); }
             await Report(r);
         }
         finally { _busy = null; }
@@ -101,10 +102,10 @@ internal sealed class AllInPage : Page
     {
         int apps = 0; try { apps = await Task.Run(() => StartupApps.List().Count(x => x.Enabled)); } catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { }
         _zone.Children.Clear();
-        _zone.Children.Add(new TextBlock { Text = r.Errors.Count == 0 ? "C'est fait" : "C'est fait, sauf une partie", FontFamily = Ui.Num, FontSize = 26, Margin = new Thickness(0, 0, 0, 14) });
+        _zone.Children.Add(new TextBlock { Text = Ui.T(r.Errors.Count == 0 ? "C'est fait" : "C'est fait, sauf une partie"), FontFamily = Ui.Num, FontSize = 26, Margin = new Thickness(0, 0, 0, 14) });
         var rows = new List<UIElement>();
         if (r.Done.Count > 0)
-            rows.Add(Ui.Row(r.Done.Count == 1 ? "1 réglage appliqué" : $"{r.Done.Count} réglages appliqués", "Ils sont aussi dans l'historique, où tu peux les annuler un par un.", Ui.Btn("Annuler ces réglages", () => Back(r.Done))));
+            rows.Add(Ui.Row(r.Done.Count == 1 ? "1 réglage appliqué" : $"{r.Done.Count} réglages appliqués", "L'historique permet aussi de les annuler plus tard, ensemble ou un par un.", Ui.Btn("Annuler ces réglages", () => Back(r.Done))));
         if (r.Freed > 0) rows.Add(Ui.Row($"{Cleaner.Size(r.Freed)} libérés", "Ce qui était en cours d'utilisation est resté en place."));
         foreach (var e in r.Errors) rows.Add(Ui.Row("Non appliqué", e));
         if (rows.Count == 0) rows.Add(Ui.Row("Rien à supprimer", "Tout était en cours d'utilisation."));
@@ -119,9 +120,7 @@ internal sealed class AllInPage : Page
 
     private async Task Back(List<Tweak> done)
     {
-        int bad = 0; var need = Restart.None;
-        foreach (var t in done.OrderByDescending(t => t.Admin))
-            try { await Do.Revert(t); if (t.Restart > need) need = t.Restart; } catch (OperationCanceledException) { throw; } catch { bad++; }
+        var (bad, need) = await Do.RevertAll(done);
         Shell.Current?.Need(need);
         Shell.Current?.Toast(bad == 0 ? "Les réglages sont revenus comme avant." : $"{bad} réglages n'ont pas pu être annulés, ils restent dans l'historique.");
         await Look();

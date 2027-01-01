@@ -12,7 +12,7 @@
     <RootNamespace>Helium</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('res\helium.ico')">res\helium.ico</ApplicationIcon>
-    <Version>0.4.1</Version>
+    <Version>0.5.0</Version>
     <DebugType>none</DebugType>
     <PathMap>$(MSBuildProjectDirectory)=Helium</PathMap>
     <Product>Helium</Product>
@@ -25,6 +25,7 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="res\en.txt" LogicalName="en.txt" />
     <Compile Remove="installer\**;obj\**" />
     <Resource Include="res\helium.ico" Condition="Exists('res\helium.ico')" />
   </ItemGroup>
