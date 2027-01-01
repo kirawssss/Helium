@@ -33,6 +33,7 @@ internal sealed class Shell : Window
         new("nettoyage", "Nettoyage", "\uE74D", () => new CleanPage()),
         new("applis", "Applications", "\uE71D", () => new AppsPage()),
         new("reseau", "Réseau", "\uE968", () => new NetworkPage()),
+        new("analyse", "Analyse jeu", "\uEC4A", () => new AnalysePage()),
         new("jeu", "Session de jeu", "\uE7FC", () => new GamePage()),
         new("mesure", "Avant / après", "\uE9D2", () => new BenchPage()),
         new("expert", "Expert", "\uE7BA", () => new TweaksPage(World.Optimize, true)),
@@ -184,16 +185,16 @@ internal sealed class Shell : Window
     }
 
     internal object Page => _scroll.Content;
-    private (DispatcherTimer timer, Action back)? _trial;
+    private (DispatcherTimer timer, Action back, Action? keep)? _trial;
     /// <summary>The change is already in place: it stays only if the person says so in time. Closing the window counts as a no.</summary>
-    public void Trial(string name, int seconds, Action back)
+    public void Trial(string name, int seconds, Action back, Action? keep = null)
     {
         EndTrial(false);
         var t = Ui.Text("", 14); t.VerticalAlignment = VerticalAlignment.Center;
         void Say() => t.Text = Ui.T($"Garder {name} ? Retour dans {seconds} s.");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += (_, _) => { if (--seconds <= 0) EndTrial(false); else Say(); };
-        _trial = (timer, back); Say();
+        _trial = (timer, back, keep); Say();
         _trialBar.Child = Ui.Across(t, Ui.Btn("Revenir", () => EndTrial(false)), Ui.Btn("Garder", () => EndTrial(true), "Primary"));
         _trialBar.Visibility = Visibility.Visible; timer.Start();
     }
@@ -201,8 +202,9 @@ internal sealed class Shell : Window
     {
         if (_trial is not { } x) return;
         _trial = null; x.timer.Stop(); _trialBar.Visibility = Visibility.Collapsed;
-        if (!keep) _ = Ui.Guard(() => { x.back(); return Task.CompletedTask; });
+        _ = Ui.Guard(() => { if (keep) x.keep?.Invoke(); else x.back(); return Task.CompletedTask; });
         if (_scroll.Content is Pages.ThemesPage) Go(World.Customize, "themes");
+        if (_scroll.Content is Pages.AnalysePage && IsVisible) Go(World.Optimize, "analyse");
     }
 
     public void ShowAppPage() { _nav.Children.Clear(); Show(new AppPage()); }

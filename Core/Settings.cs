@@ -69,10 +69,16 @@ public sealed class Settings
     /// <summary>Version that ran last, to say once that an update went through.</summary>
     public string LastVersion { get; set; } = "";
     public bool GameMode { get; set; }
-    /// <summary>Power plan used while playing, empty to leave it alone.</summary>
+    /// <summary>Power plan used while playing: an identifier, "boost" for Helium's own, empty to leave it alone.</summary>
     public string GamePlan { get; set; } = "";
     /// <summary>Plan to put back. Kept on disk so a crash cannot leave the PC on the game plan.</summary>
     public string PlanToRestore { get; set; } = "";
+    /// <summary>Plan the session put on. Another one in force at the end means someone chose it meanwhile: it stays.</summary>
+    public string PlanInGame { get; set; } = "";
+    /// <summary>Applications that go behind the game, then what was slowed for it and since when.</summary>
+    public List<string> SlowInGame { get; set; } = [];
+    public List<Lowered> Slowed { get; set; } = [];
+    public DateTime SlowedAt { get; set; }
     public List<string> CloseInGame { get; set; } = [];
     public bool Reopen { get; set; } = true;
     /// <summary>Programs taken for games lately, and those the person said are not. Lists are replaced, never edited: the watcher has its own thread.</summary>

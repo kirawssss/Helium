@@ -62,7 +62,7 @@ internal sealed class BenchPage : Page
         var fill = new Border { Height = 10, CornerRadius = new CornerRadius(5) }; fill.SetResourceReference(Border.BackgroundProperty, name == "Après" ? "Accent" : "Accent2");
         var bar = new Grid { Margin = new Thickness(0, 9, 0, 0), ColumnDefinitions = { new() { Width = new GridLength(fps, GridUnitType.Star) }, new() { Width = new GridLength(Math.Max(0, max - fps), GridUnitType.Star) } }, Children = { fill } };
         var gpu = l.Where(r => r.Gpu != null).Select(r => r.Gpu!.Value).DefaultIfEmpty(-1).Average();
-        var info = Ui.Text(Ui.T($"1 % les plus basses : {low:0}") + " · " + Ui.T($"Processeur {l.Average(r => r.Cpu):0} %") + (gpu >= 0 ? " · " + Ui.T($"Carte graphique {gpu:0} %") : "") + " · " + Ui.T(l.Count == 1 ? "1 mesure" : $"{l.Count} mesures"), 13, "Soft", 7);
+        var info = Ui.Text(Ui.T($"1 % les plus basses : {low:0}") + (l.All(r => r.Hitches != null) ? " · " + Ui.T($"Saccades : {l.Average(r => r.Hitches!.Value).ToString("0.#", Ui.Culture)}") : "") + " · " + Ui.T($"Processeur {l.Average(r => r.Cpu):0} %") + (gpu >= 0 ? " · " + Ui.T($"Carte graphique {gpu:0} %") : "") + " · " + Ui.T(l.Count == 1 ? "1 mesure" : $"{l.Count} mesures"), 13, "Soft", 7);
         var n = new TextBlock { Text = $"{fps:0} FPS", FontFamily = Ui.Num, FontSize = 24, FontWeight = FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Right };
         return new Grid { Margin = new Thickness(18, 13, 18, 14), Children = { new StackPanel { Children = { new Grid { Children = { Ui.Text(name, 14.5), n } }, bar, info } } } };
     }

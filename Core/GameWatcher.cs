@@ -12,10 +12,13 @@ public static class PowerPlans
 {
     public static Guid? Active()
     {
+        if (Fake != null) return Fake;
         if (Native.PowerGetActiveScheme(IntPtr.Zero, out var p) != 0) return null;
         try { return Marshal.PtrToStructure<Guid>(p); } finally { Native.LocalFree(p); }
     }
-    public static bool Set(Guid g) => Native.PowerSetActiveScheme(IntPtr.Zero, ref g) == 0;
+    /// <summary>Tests only: a plan in force that is not the real one.</summary>
+    internal static Guid? Fake;
+    public static bool Set(Guid g) => Fake != null ? (Fake = g) == g : Native.PowerSetActiveScheme(IntPtr.Zero, ref g) == 0;
     public static List<(Guid id, string name)> List()
     {
         var res = new List<(Guid, string)>();
@@ -26,7 +29,7 @@ public static class PowerPlans
             {
                 if (Native.PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 16, i, b, ref n) != 0) return res;
                 var g = Marshal.PtrToStructure<Guid>(b);
-                res.Add((g, Name(g)));
+                if (g != BoostPlan.Id) res.Add((g, Name(g))); // Helium's own is not a choice, it only exists in a game
             }
             finally { Marshal.FreeHGlobal(b); }
         }
@@ -62,7 +65,7 @@ public static class GameWatcher
 
     public static void Start()
     {
-        RestorePlan();
+        RestorePlan(); Priorities.Restore();
         _t ??= new Timer(_ => { if (Interlocked.Exchange(ref _busy, 1) == 0) try { lock (Turn) if (!_stopped) Tick(); } catch { } finally { _busy = 0; } }, null, 1000, 1500);
     }
     /// <summary>Waits for the check in progress: it could otherwise put the game's power plan on right after this took it off.</summary>
@@ -108,22 +111,23 @@ public static class GameWatcher
         if (game) { Playing = Path.GetFileNameWithoutExtension(path); Remember(path!); }
         var end = Track(Games, ForegroundGame, p => Alive(p) && !Ignored(Native.ProcessPath(p)));
         // a launcher taken for a game, then the game itself: the one in front decides
-        if (game && Settings.Current.GameMode && !string.Equals(path, _session, StringComparison.OrdinalIgnoreCase)) { _session = path; BeginSession(path!); }
+        if (game && Settings.Current.GameMode && !string.Equals(path, _session, StringComparison.OrdinalIgnoreCase)) { BeginSession(path!); _session = path; } // in this order: an error is tried again at the next check
         if (end) { Playing = null; EndSession(); }
         if (before != (ForegroundGame, Playing)) Changed?.Invoke();
     }
     private static bool Alive(uint pid) { try { using var p = Process.GetProcessById((int)pid); return true; } catch (ArgumentException) { return false; } }
 
     internal static GameProfile ProfileFor(Settings s, string path) => s.Profiles.FirstOrDefault(p => p.Key.Equals(path, StringComparison.OrdinalIgnoreCase)).Value ?? new() { Plan = s.GamePlan, Close = s.CloseInGame.ToList() };
-    private static void BeginSession(string path)
+    internal static void BeginSession(string path)
     {
         var s = Settings.Current; var p0 = ProfileFor(s, path);
-        if (!Guid.TryParse(p0.Plan, out var plan)) RestorePlan();
-        else if (PowerPlans.Active() is { } now && now != plan)
+        if (p0.Plan == BoostPlan.Choice) { if (PowerPlans.Active() != BoostPlan.Id) { RestorePlan(); if (!BoostPlan.OnBattery && PowerPlans.Active() is { } own && own != BoostPlan.Id) Use(own, BoostPlan.Id, () => BoostPlan.Create(own)); } }
+        else
         {
-            if (s.PlanToRestore == "") { s.PlanToRestore = now.ToString(); Settings.Save(); }
-            PowerPlans.Set(plan);
+            RestorePlan();
+            if (Guid.TryParse(p0.Plan, out var plan) && PowerPlans.Active() is { } now && now != plan) Use(now, plan, () => true);
         }
+        Priorities.Lower(s.SlowInGame, path);
         foreach (var exe in p0.Close)
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
                 using (p)
@@ -132,17 +136,30 @@ public static class GameWatcher
                     if (string.Equals(Native.ProcessPath((uint)p.Id), exe, StringComparison.OrdinalIgnoreCase) && p.CloseMainWindow() && !Closed.Contains(exe)) Closed.Add(exe);
                 }
     }
-    private static void EndSession()
+    /// <summary>The way back is on disk before the plan changes.</summary>
+    private static void Use(Guid now, Guid plan, Func<bool> ready)
+    {
+        var s = Settings.Current; if (s.PlanToRestore != "") return; // the previous return has not worked yet
+        s.PlanToRestore = now.ToString(); s.PlanInGame = plan.ToString(); Settings.Save();
+        if (!ready() || !PowerPlans.Set(plan)) RestorePlan();
+    }
+    internal static void EndSession()
     {
         _session = null;
-        RestorePlan();
+        RestorePlan(); Priorities.Restore();
         if (Settings.Current.Reopen) foreach (var exe in Closed.Where(File.Exists)) Sys.Open(exe);
         Closed.Clear();
     }
-    private static void RestorePlan()
+    internal static void RestorePlan()
     {
-        if (!Guid.TryParse(Settings.Current.PlanToRestore, out var g)) return;
-        if (!PowerPlans.Set(g) && PowerPlans.List().Any(p => p.id == g)) return; // refused for now: tried again at the next session or start
-        Settings.Current.PlanToRestore = ""; Settings.Save();
+        var s = Settings.Current; var active = PowerPlans.Active();
+        if (Guid.TryParse(s.PlanToRestore, out var g))
+        {
+            // changed by the person or another program during the game: that choice stays
+            if (!Guid.TryParse(s.PlanInGame, out var ours) || active == ours)
+                if (!PowerPlans.Set(g) && PowerPlans.List().Any(p => p.id == g)) return; // refused for now: tried again at the next session or start
+        }
+        BoostPlan.Leave();
+        if (s.PlanToRestore != "" || s.PlanInGame != "") { s.PlanToRestore = s.PlanInGame = ""; Settings.Save(); }
     }
 }

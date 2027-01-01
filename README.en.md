@@ -27,8 +27,9 @@ To uninstall, use Windows Settings. A check box puts settings, appearance and DN
 - **Cleanup**: temporary files, crash reports, caches. You see the size before deleting.
 - **Apps**: removes preinstalled apps.
 - **Network**: measures several DNS servers from your PC before you switch.
-- **Game session**: changes the power plan and closes the apps you choose while you play. Afterwards the power plan comes back and the apps can reopen. Each game can have its own profile.
-- **Before / after**: measures your frames per second for a minute before and after a change, and says whether the gap is real or just normal variation.
+- **Game check**: looks for what really holds your games back (screen rate, processor, battery, memory, graphics card, hard disk, demanding apps) and says so when there is nothing to fix.
+- **Game session**: while you play, changes the power plan, puts some apps behind the game and closes others. Everything comes back afterwards. The Power plan lifts the processor's limits, only in games and when plugged in. Each game can have its own profile.
+- **Before / after**: measures your frames per second for a minute before and after a change, counts stutters, and says whether the gap is real or just normal variation.
 - **Expert**: settings that trade security or stability for gains that are often small. They are kept apart, with the risk written on them.
 
 Helium refuses settings with no real effect (cleaning the registry, emptying the memory, turning off SysMain…) and explains why in the app. It never turns off Defender or Windows Update.

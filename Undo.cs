@@ -21,6 +21,7 @@ internal static class Undo
         Lang.Use("");
         // without that name, the settings and backups of the wrong account would be touched
         if (Reg.UserSid == null) return undo ? Report(["Helium n'a pas pu savoir quel compte Windows est ouvert, rien n'a été changé. Rouvre ta session, puis réessaie."]) : 0;
+        BoostPlan.Leave(); // only there if Helium was cut off during a game
         if (undo)
         {
             var bad = All();
@@ -52,6 +53,7 @@ internal static class Undo
         var bad = new List<string>();
         foreach (var w in new[] { World.Optimize, World.Customize })
             foreach (var c in Engine.History(w)) Try(c.Tweak.Title, () => { Engine.Revert(c.Tweak); if (Reg.TestRoot == null) c.Tweak.After?.Invoke(); }, bad);
+        if (GameGpu.HasOrigin) Try("Carte graphique des jeux", GameGpu.Restore, bad);
         if (Custom.Themes.HasModeOrigin) Try("Mode sombre", Custom.Themes.RestoreMode, bad);
         if (Custom.Themes.HasOrigin) Try("Thème", Custom.Themes.RestoreOrigin, bad);
         if (Custom.Cursors.HasOrigin) Try("Curseurs", Custom.Cursors.Restore, bad);

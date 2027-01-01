@@ -273,25 +273,15 @@ internal sealed class GamePage : Page
     {
         var s = Settings.Current;
         Add(Ui.List(Ui.Row("Activer la session de jeu", "Helium doit rester ouvert, au besoin dans la zone de notification.", Ui.Switch(s.GameMode, v => { s.GameMode = v; Settings.Save(); }))), 22);
-        var plans = PowerPlans.List(); var ids = plans.Select(p => p.id.ToString()).Prepend("").ToList();
+        var plans = PowerPlans.List(); var ids = PlanIds(plans);
         Add(Ui.Head("Pendant que tu joues"));
         Add(Ui.List(
-            Ui.Row("Mode d'alimentation", $"En ce moment : {plans.FirstOrDefault(p => p.id == PowerPlans.Active()).name ?? "inconnu"}.", Ui.Choice(plans.Select(p => p.name).Prepend("Ne pas changer"), Math.Max(0, ids.IndexOf(s.GamePlan)), i => { s.GamePlan = ids[i]; Settings.Save(); })),
+            Ui.Row("Mode d'alimentation", $"En ce moment : {(PowerPlans.Active() is { } a && a == BoostPlan.Id ? "Puissance (Helium)" : plans.FirstOrDefault(p => p.id == PowerPlans.Active()).name ?? "inconnu")}. Puissance lève les limites du processeur, seulement en jeu et sur secteur. Il chauffe un peu plus.", Ui.Choice(PlanNames(plans), Math.Max(0, ids.IndexOf(s.GamePlan)), i => { s.GamePlan = ids[i]; Settings.Save(); })),
             Ui.Row("Rouvrir les applications après", "Relance ce que la session a fermé.", Ui.Switch(s.Reopen, v => { s.Reopen = v; Settings.Save(); }))));
+        Add(Ui.Head("Applications qui passent après le jeu"));
+        Add(Apps("Elle reste ouverte, mais laisse le processeur au jeu quand il est chargé. Évite Discord et les logiciels d'enregistrement.", () => s.SlowInGame, v => s.SlowInGame = v, "Application à faire passer après le jeu"));
         Add(Ui.Head("Applications à fermer"));
-        var host = Add(new StackPanel());
-        void Fill()
-        {
-            host.Children.Clear();
-            var rows = s.CloseInGame.ToList().Select(x => (UIElement)Ui.Row(Lang.Raw(Path.GetFileNameWithoutExtension(x)), Lang.Raw(x), Ui.Btn("Retirer", () => { s.CloseInGame = s.CloseInGame.Where(y => y != x).ToList(); Settings.Save(); Fill(); }, "Quiet"))).ToList();
-            rows.Add(Ui.Row("Ajouter une application", "Elle reçoit une demande de fermeture normale, rien n'est forcé.", Ui.Btn("Choisir…", () =>
-            {
-                var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Applications") + "|*.exe", Title = Ui.T("Application à fermer en jeu") };
-                if (d.ShowDialog() == true && !s.CloseInGame.Contains(d.FileName)) { s.CloseInGame = [.. s.CloseInGame, d.FileName]; Settings.Save(); Fill(); }
-            })));
-            host.Children.Add(Ui.List(rows));
-        }
-        Fill();
+        Add(Apps("Elle reçoit une demande de fermeture normale, rien n'est forcé.", () => s.CloseInGame, v => s.CloseInGame = v, "Application à fermer en jeu"));
 
         Add(Ui.Head("Reconnus comme des jeux"));
         var seen = s.GamesSeen.Where(File.Exists).ToList();
@@ -308,16 +298,35 @@ internal sealed class GamePage : Page
         Add(Ui.Text("Éteins ce qui n'est pas un jeu : la session et l'overlay l'ignoreront. Un profil donne à un jeu ses propres réglages de session.", 13, "Soft", 10));
     }
 
+    private static List<string> PlanIds(List<(Guid id, string name)> l) => [.. l.Select(p => p.id.ToString()).Prepend(BoostPlan.Choice).Prepend("")];
+    private static IEnumerable<string> PlanNames(List<(Guid id, string name)> l) => l.Select(p => p.name).Prepend("Puissance (Helium)").Prepend("Ne pas changer");
+    private static StackPanel Apps(string what, Func<List<string>> get, Action<List<string>> set, string title)
+    {
+        var host = new StackPanel();
+        void Fill()
+        {
+            host.Children.Clear();
+            var rows = get().Select(x => (UIElement)Ui.Row(Lang.Raw(Path.GetFileNameWithoutExtension(x)), Lang.Raw(x), Ui.Btn("Retirer", () => { set(get().Where(y => y != x).ToList()); Settings.Save(); Fill(); }, "Quiet"))).ToList();
+            rows.Add(Ui.Row("Ajouter une application", what, Ui.Btn("Choisir…", () =>
+            {
+                var d = new Microsoft.Win32.OpenFileDialog { Filter = Ui.T("Applications") + "|*.exe", Title = Ui.T(title) };
+                if (d.ShowDialog() == true && !get().Contains(d.FileName, StringComparer.OrdinalIgnoreCase)) { set([.. get(), d.FileName]); Settings.Save(); Fill(); }
+            })));
+            host.Children.Add(Ui.List(rows));
+        }
+        Fill(); return host;
+    }
+
     private static async Task Profile(string path, string name, List<(Guid id, string name)> plans)
     {
         var s = Settings.Current; var had = s.Profiles.TryGetValue(path, out var old);
         var own = had; var plan = had ? old!.Plan : s.GamePlan; var close = (had ? old!.Close : s.CloseInGame).ToList();
-        var ids = plans.Select(p => p.id.ToString()).Prepend("").ToList();
+        var ids = PlanIds(plans); var two = Hardware.Cards().Count > 1; var fast = GameGpu.IsFast(path);
         var more = new StackPanel { IsEnabled = own, Opacity = own ? 1 : .5 };
         void Fill()
         {
             more.Children.Clear();
-            var rows = new List<UIElement> { Ui.Row("Mode d'alimentation", "", Ui.Choice(plans.Select(p => p.name).Prepend("Ne pas changer"), Math.Max(0, ids.IndexOf(plan)), i => { plan = ids[i]; })) };
+            var rows = new List<UIElement> { Ui.Row("Mode d'alimentation", "", Ui.Choice(PlanNames(plans), Math.Max(0, ids.IndexOf(plan)), i => { plan = ids[i]; })) };
             rows.AddRange(close.Select(x => Ui.Row(Lang.Raw(Path.GetFileNameWithoutExtension(x)), Lang.Raw(x), Ui.Btn("Retirer", () => { close.Remove(x); Fill(); }, "Quiet"))));
             rows.Add(Ui.Row("Application à fermer", "", Ui.Btn("Choisir…", () =>
             {
@@ -328,7 +337,9 @@ internal sealed class GamePage : Page
         }
         Fill();
         var p = new StackPanel { Children = { Ui.List(Ui.Row("Réglages propres à ce jeu", "Éteint, il suit les réglages communs de la page.", Ui.Switch(own, v => { own = v; more.IsEnabled = v; more.Opacity = v ? 1 : .5; }))), more } };
+        if (two) { var l = Ui.List(Ui.Row("Toujours la carte graphique puissante", "Pour un PC qui en a deux. Compte au prochain lancement du jeu.", Ui.Switch(fast, v => { fast = v; }))); l.Margin = new Thickness(0, 0, 0, 12); p.Children.Insert(0, l); }
         if (!await Shell.Current!.Ask(Lang.Raw(name), p, "Enregistrer")) return;
+        if (two) GameGpu.Set(path, fast);
         var all = new Dictionary<string, GameProfile>(s.Profiles); // replaced, never edited: the watcher reads it from its own thread
         if (own) all[path] = new() { Plan = plan, Close = close }; else all.Remove(path);
         s.Profiles = all; Settings.Save(); Shell.Current?.Go(World.Optimize, "jeu");
@@ -342,6 +353,7 @@ internal sealed class HistoryPage : Page
         var h = Engine.History(w);
         var rows = h.Select(c => (UIElement)Ui.Row(c.Tweak.Title, c.When.ToString("g", Ui.Culture), Ui.Btn(Lang.En ? "Undo" : "Annuler", async () => { await Do.Revert(c.Tweak, true); Shell.Current?.Need(c.Tweak.Restart); Again(w); }))).ToList();
         void Extra(bool has, string title, Action undo) { if (has) rows.Add(Ui.Row(title, "", Ui.Btn(Lang.En ? "Undo" : "Annuler", () => { Shell.Current?.EndTrial(false); undo(); Again(w); }))); }
+        if (w == World.Optimize) Extra(GameGpu.HasOrigin, "Carte graphique des jeux", GameGpu.Restore);
         if (w == World.Customize)
         {
             Extra(Custom.Themes.HasOrigin, "Thème Helium", Custom.Themes.RestoreOrigin);

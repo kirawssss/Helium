@@ -14,6 +14,8 @@ public sealed class BenchRun
     public bool After { get; set; }
     public DateTime When { get; set; }
     public double Low { get; set; }
+    /// <summary>Frames that stayed on screen more than 50 ms. Null in measures made before 0.6.</summary>
+    public int? Hitches { get; set; }
     public double Cpu { get; set; }
     public double? Gpu { get; set; }
     /// <summary>Frames per second over each slice of five seconds: their spread tells how far the result can be trusted.</summary>
@@ -103,12 +105,12 @@ public static class Bench
         var slices = new List<double>();
         for (long from = start; from + slice <= end; from += slice) slices.Add(t.Count(x => x >= from && x < from + slice) / 5.0);
         var c = CultureInfo.InvariantCulture;
-        return (1e7 / worst).ToString("0.0", c) + "|" + string.Join(',', slices.Select(x => x.ToString("0.0", c)));
+        return (1e7 / worst).ToString("0.0", c) + "|" + string.Join(',', slices.Select(x => x.ToString("0.0", c))) + "|" + gaps.Count(x => x > 500_000).ToString(c);
     }
     internal static BenchRun Parse(string s)
     {
         var p = s.Split('|'); var c = CultureInfo.InvariantCulture;
-        return new() { Low = double.Parse(p[0], c), Slices = p[1].Split(',').Select(x => double.Parse(x, c)).ToList() };
+        return new() { Low = double.Parse(p[0], c), Slices = p[1].Split(',').Select(x => double.Parse(x, c)).ToList(), Hitches = p.Length > 2 ? int.Parse(p[2], c) : null };
     }
 
     // how many times the spread between measures a difference must exceed, for 2, 3, 4… degrees of freedom (Student, 95 %)

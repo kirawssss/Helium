@@ -119,7 +119,7 @@ internal static class Tests
             var m60 = Bench.Parse(Com(Frames(10, 60)));
             Is(Math.Abs(m60.Low - 100) < 1 && m60.Slices.Count == 12 && m60.Slices.All(x => Math.Abs(x - 100) < 1), "mesure : 100 images par seconde");
             var hitch = Frames(10, 60); for (int i = 0; i < hitch.Count; i++) if (i >= 3000) hitch[i] += 2_000_000; // one freeze of 200 ms
-            Is(Bench.Parse(Com(hitch)).Low < 90, "mesure : un à-coup fait baisser le 1 %");
+            Is(Bench.Parse(Com(hitch)) is { Low: < 90, Hitches: 1 } && m60.Hitches == 0, "mesure : un à-coup fait baisser le 1 %, et il est compté");
             Is(Com(Frames(10, 5)) == "" && Com([]) == "", "mesure : trop courte refusée"); Is(Com(Frames(10, 40)) == "", "mesure : coupée en route, refusée");
             Is(Bench.Parse(Com([.. Frames(10, 70), .. Enumerable.Range(1, 500).Select(i => s0 - i * 1000L)])).Slices is { Count: 12 } sl && sl.All(x => Math.Abs(x - 100) < 1), "mesure : les images d'avant et d'après ne comptent pas");
             Is(FpsTrace.Busiest([new(1, 5), new(2, 5), new(3, 9), new(4, 5)], 0).SequenceEqual([1L, 2, 4]), "mesure : seulement la fenêtre principale du jeu");
@@ -149,6 +149,47 @@ internal static class Tests
             // profiles
             var ps = new Settings { GamePlan = "commun", CloseInGame = ["a.exe"], Profiles = new() { [@"C:\Jeu\X.exe"] = new() { Plan = "", Close = [] } } };
             Is(GameWatcher.ProfileFor(ps, @"c:\jeu\x.exe") is { Plan: "", Close.Count: 0 } && GameWatcher.ProfileFor(ps, @"C:\autre.exe") is { Plan: "commun", Close.Count: 1 }, "profil du jeu, sinon réglages communs");
+
+            // graphics card of a game: the other choices of the line stay, and all of it comes back
+            const string gp = @"Software\Microsoft\DirectX\UserGpuPreferences", g1 = @"C:\Jeu\A.exe", g2 = @"C:\Jeu\B.exe";
+            Reg.Set(Scope.User, gp, g1, "AutoHDREnable=1;GpuPreference=1;", RegistryValueKind.String); var bg = Dump();
+            GameGpu.Set(g1, true); GameGpu.Set(g2, true); Is(GameGpu.IsFast(g1) && GameGpu.IsFast(g2) && ((string)Reg.Get(Scope.User, gp, g1)!).Contains("AutoHDREnable=1;"), "carte graphique choisie");
+            GameGpu.Set(g1, false); Is(!GameGpu.IsFast(g1), "carte graphique rendue à Windows"); GameGpu.Restore(); Is(Dump() == bg && !GameGpu.HasOrigin, "carte graphique : retour exact"); Reg.DeleteTree(Scope.User, gp);
+
+            // memory: speed sold, read in the reference, and the table of the BIOS
+            Is(Hardware.Sold("CMH32GX5M2E6000C36") == 6000 && Hardware.Sold("CMK16GX4M2B3200C16") == 3200 && Hardware.Sold("F5-6000J3636F16G") == 6000 && Hardware.Sold("KF432C16BB/8") == 3200 && Hardware.Sold("M471A1K43DB1-CWE") == 0 && Hardware.Sold("") == 0, "vitesse des barrettes");
+            var bar = new byte[0x22]; bar[0] = 17; bar[1] = 0x22; BitConverter.GetBytes((ushort)16384).CopyTo(bar, 0x0C); BitConverter.GetBytes((ushort)4800).CopyTo(bar, 0x15); bar[0x1A] = 2; BitConverter.GetBytes((ushort)4400).CopyTo(bar, 0x20);
+            var free = (byte[])bar.Clone(); free[0x0C] = free[0x0D] = 0;
+            Is(Hardware.Sticks([1, 4, 0, 0, 0, 0, .. bar, .. "DIMM 1\0ABC \0\0"u8, .. free, .. "x\0\0"u8, 127, 4, 0, 0, 0, 0]).SequenceEqual([new MemoryStick(4800, 4400, "ABC", 16384)]), "barrettes lues dans le BIOS");
+            Is(Hardware.Sticks([17, 200, 0]).Count == 0 && Hardware.Sticks([]).Count == 0, "table abîmée ignorée");
+
+            // applications behind the game: a real process of our own, slowed then given back
+            using (var slowed = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!)
+                try
+                {
+                    var exe = Native.ProcessPath((uint)slowed.Id)!; System.Diagnostics.ProcessPriorityClass Pc() { slowed.Refresh(); return slowed.PriorityClass; }
+                    slowed.PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal;
+                    Priorities.Lower([exe], exe); Is(Pc() == System.Diagnostics.ProcessPriorityClass.Normal, "priorité : jamais le jeu lui-même");
+                    Priorities.Lower([exe], null); Is(Pc() == System.Diagnostics.ProcessPriorityClass.BelowNormal && Settings.Current.Slowed.Any(x => x.Pid == slowed.Id), "priorité baissée et notée");
+                    Priorities.Lower([exe], null); Settings.Save(); Settings.Load(); Priorities.Restore(); Is(Pc() == System.Diagnostics.ProcessPriorityClass.Normal && Settings.Current.Slowed.Count == 0, "priorité rendue, même après un redémarrage de Helium");
+                }
+                finally { slowed.Kill(); }
+
+            // a whole game in Power mode, on a pretend plan in force: the real one is never changed
+            if (PowerPlans.Active() is { } mine && mine != BoostPlan.Id && !BoostPlan.OnBattery)
+                try
+                {
+                    var st2 = Settings.Current; var other = new Guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"); st2.GamePlan = BoostPlan.Choice; PowerPlans.Fake = mine;
+                    GameWatcher.BeginSession(@"C:\Jeu\x.exe"); Is(PowerPlans.Active() == BoostPlan.Id && st2.PlanToRestore == mine.ToString(), "Puissance mis en jeu, retour noté");
+                    GameWatcher.BeginSession(@"C:\Jeu\y.exe"); Is(PowerPlans.Active() == BoostPlan.Id && st2.PlanToRestore == mine.ToString(), "deuxième jeu : même retour");
+                    GameWatcher.EndSession(); Is(PowerPlans.Active() == mine && st2.PlanToRestore == "" && st2.PlanInGame == "", "fin du jeu : mode d'avant");
+                    GameWatcher.BeginSession(@"C:\Jeu\x.exe"); PowerPlans.Fake = other; GameWatcher.EndSession(); Is(PowerPlans.Active() == other, "mode changé en plein jeu par la personne : gardé");
+                    PowerPlans.Fake = mine; GameWatcher.BeginSession(@"C:\Jeu\x.exe"); Settings.Load(); GameWatcher.RestorePlan(); Is(PowerPlans.Active() == mine, "plantage en jeu : mode d'avant au lancement suivant");
+                    Settings.Current.GamePlan = BoostPlan.Choice; GameWatcher.BeginSession(@"C:\Jeu\x.exe"); BoostPlan.Leave(); Is(PowerPlans.Active() == mine, "plantage puis désinstallation : mode d'avant");
+                    Settings.Current.GamePlan = mine.ToString(); Settings.Current.PlanToRestore = Settings.Current.PlanInGame = ""; PowerPlans.Fake = other; GameWatcher.BeginSession(@"C:\Jeu\x.exe"); Is(PowerPlans.Active() == mine, "mode ordinaire choisi"); GameWatcher.EndSession(); Is(PowerPlans.Active() == other, "mode ordinaire rendu");
+                    Is(!BoostPlan.Delete(), "aucun mode Helium laissé dans Windows");
+                }
+                finally { PowerPlans.Fake = null; Settings.Current.GamePlan = ""; BoostPlan.Delete(); }
 
             // theme tried for a few seconds
             foreach (var first in new[] { true, false })
@@ -268,6 +309,13 @@ internal static class Tests
         foreach (var t in Catalog.All) try { log.AppendLine($"{t.Id,-20} dispo={t.Available,-5} etat={t.Current}"); } catch (Exception e) { bad++; log.AppendLine($"ERREUR lecture {t.Id} {e.Message}"); }
         Monitor.Read(); System.Threading.Thread.Sleep(1200); log.AppendLine(Monitor.Read().ToString());
         log.AppendLine("alim: " + PowerPlans.Active() + " / " + string.Join(", ", PowerPlans.List().Select(p => p.name)));
+        log.AppendLine("écrans: " + string.Join(" ; ", Hardware.Screens()) + "\nmémoire: " + string.Join(" ; ", Hardware.Memory()) + "\ncartes: " + string.Join(" ; ", Hardware.Cards()) + "\ndisque dur en C: " + Hardware.Spins(@"C:\x"));
+        if (PowerPlans.Active() is { } cur)
+        {
+            log.AppendLine("limites: " + BoostPlan.Limits(cur) + " batterie: " + BoostPlan.OnBattery);
+            // the plan is made and removed, never put in force
+            if (cur != BoostPlan.Id) { Is(BoostPlan.Create(cur) && BoostPlan.Limits(BoostPlan.Id) == (false, false, false) && BoostPlan.Eagerness(BoostPlan.Id) is 0 or null, "mode Puissance créé sans limite"); Is(PowerPlans.List().All(p => p.id != BoostPlan.Id), "mode Puissance absent des choix"); Is(BoostPlan.Delete() && PowerPlans.Active() == cur, "mode Puissance retiré, mode en cours intact"); }
+        }
         log.AppendLine($"{n} vérifications, {bad} échec(s)");
         File.WriteAllText(Path.Combine(dir, "resultat.txt"), log.ToString());
         return bad == 0 ? 0 : 1;

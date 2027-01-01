@@ -53,6 +53,7 @@ public static class Catalog
         yield return new() { Id = "game.windowed", Group = game, Recommended = true, MinBuild = 22000, Title = "Optimiser les jeux en fenêtre", Text = "Réduit la latence des jeux DirectX 10 et 11 en fenêtre ou en plein écran sans bordure.", Variants = On(new ListEntryOp(@"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings", "SwapEffectUpgradeEnable", "1")) };
         yield return new() { Id = "game.hags", Group = game, Restart = Restart.Reboot, Title = "Planification GPU matérielle", Text = "La carte graphique gère sa propre file d'attente. Obligatoire pour la génération d'images DLSS.", Variants = On(new RegOp(Machine, Ccs + @"\Control\GraphicsDrivers", "HwSchMode", 2, 1)) };
         yield return new() { Id = "game.mouse", Group = game, Title = "Couper l'accélération de la souris", Text = "Le curseur suit exactement ta main. Les jeux en entrée brute n'ont jamais d'accélération, réglage ou pas.", Variants = On(new RegOp(User, @"Control Panel\Mouse", "MouseSpeed", "0", "1"), new RegOp(User, @"Control Panel\Mouse", "MouseThreshold1", "0", "6"), new RegOp(User, @"Control Panel\Mouse", "MouseThreshold2", "0", "10")), After = Live.Mouse };
+        yield return new() { Id = "game.repeat", Group = game, Title = "Touches maintenues plus rapides", Text = "Une touche gardée enfoncée se répète après 250 ms au lieu de 500, à la vitesse maximale. Utile pour écrire et dans certains jeux ; le premier appui, lui, ne va pas plus vite.", Variants = On(new RegOp(User, @"Control Panel\Keyboard", "KeyboardDelay", "0", "1"), new RegOp(User, @"Control Panel\Keyboard", "KeyboardSpeed", "31", "31")), After = Live.Keyboard };
         yield return new() { Id = "game.sticky", Group = game, Title = "Maj cinq fois n'ouvre plus rien", Text = "Supprime la fenêtre des touches rémanentes qui surgit en plein jeu.", Variants = On(new FlagOffOp(@"Control Panel\Accessibility\StickyKeys", "Flags", 4, 510)), After = Live.StickyKeys };
 
         yield return new() { Id = "svc.diagtrack", Group = svc, Recommended = true, Title = "Service de télémétrie", Text = "Désactive DiagTrack, le service qui collecte et envoie les données d'utilisation.", Variants = On(new ServiceOp("DiagTrack", 4, 2)) };
@@ -127,6 +128,11 @@ public static class Live
     {
         const string p = @"Control Panel\Mouse";
         Native.SystemParametersInfo(4, 0, [Num(p, "MouseThreshold1", 6), Num(p, "MouseThreshold2", 10), Num(p, "MouseSpeed", 1)], 2);
+    }
+    public static void Keyboard()
+    {
+        const string p = @"Control Panel\Keyboard";
+        Native.SystemParametersInfo(0x17, (uint)Num(p, "KeyboardDelay", 1), IntPtr.Zero, 2); Native.SystemParametersInfo(0x0B, (uint)Num(p, "KeyboardSpeed", 31), IntPtr.Zero, 2);
     }
     public static void StickyKeys()
     {

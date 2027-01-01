@@ -29,8 +29,9 @@ Pour désinstaller, passe par les Paramètres de Windows. Une case remet les ré
 - **Nettoyage** : fichiers temporaires, rapports d'erreur, caches. Tu vois la taille avant de supprimer.
 - **Applications** : retire les applications préinstallées.
 - **Réseau** : mesure plusieurs serveurs DNS depuis ton PC avant d'en changer.
-- **Session de jeu** : change le mode d'alimentation et ferme les applications de ton choix pendant que tu joues. À la fin, le mode d'alimentation revient et les applications peuvent se rouvrir. Chaque jeu peut avoir son propre profil.
-- **Avant / après** : mesure tes images par seconde pendant une minute avant et après un changement, et dit si l'écart est réel ou s'il se confond avec les variations normales.
+- **Analyse jeu** : cherche ce qui bride vraiment tes jeux (fréquence de l'écran, processeur, batterie, mémoire, carte graphique, disque dur, applications gourmandes) et dit quand il n'y a rien à corriger.
+- **Session de jeu** : pendant que tu joues, change le mode d'alimentation, fait passer certaines applications après le jeu et en ferme d'autres. À la fin, tout revient. Le mode Puissance lève les limites du processeur, seulement en jeu et sur secteur. Chaque jeu peut avoir son propre profil.
+- **Avant / après** : mesure tes images par seconde pendant une minute avant et après un changement, compte les saccades, et dit si l'écart est réel ou s'il se confond avec les variations normales.
 - **Expert** : des réglages qui échangent de la sécurité ou de la stabilité contre un gain souvent faible. Ils sont à part, avec le risque écrit dessus.
 
 Helium refuse les réglages sans effet réel (nettoyer le registre, vider la mémoire, couper SysMain…) et explique pourquoi dans l'application. Il ne désactive jamais Defender ni Windows Update.
